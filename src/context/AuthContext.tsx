@@ -9,14 +9,22 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  GoogleAuthProvider,
   getRedirectResult,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut as firebaseSignOut,
   type User as FirebaseUser,
 } from 'firebase/auth'
 import { auth, firebaseConfigured, googleProvider } from '../lib/firebase'
+import {
+  initializeNativeGoogleAuth,
+  isNativeGoogleAuth,
+  signInWithNativeGoogle,
+  signOutNativeGoogle,
+} from '../lib/googleAuth'
 import {
   DEMO_OWNER_UID,
   demoPatch,
@@ -118,6 +126,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return captureLocation(current)
   }, [captureLocation])
 
+  const startAdminSession = useCallback(
+    async (firebaseUser: FirebaseUser) => {
+      const session = fromFirebaseUser(firebaseUser)
+      try {
+        await ensureUserDoc(firebaseUser)
+      } catch (error) {
+        console.error('No se pudo sincronizar el perfil administrativo', error)
+      }
+      userRef.current = session
+      setUser(session)
+      setLoading(false)
+      if (!autoGeoRequested.current) {
+        autoGeoRequested.current = true
+        window.setTimeout(() => {
+          if (userRef.current) void captureLocation(userRef.current)
+        }, 800)
+      }
+    },
+    [captureLocation],
+  )
+
+  useEffect(() => {
+    if (!isNativeGoogleAuth) return
+    void initializeNativeGoogleAuth().catch((error) => {
+      console.warn('Google Auth nativo pendiente de configuración', error)
+    })
+  }, [])
+
   useEffect(() => {
     let active = true
 
@@ -152,23 +188,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setLoading(false)
           return
         }
-        const session = fromFirebaseUser(firebaseUser)
-        void (async () => {
-          try {
-            await ensureUserDoc(firebaseUser)
-          } catch (error) {
-            console.error('No se pudo sincronizar el perfil administrativo', error)
-          }
-          if (!active) return
-          setUser(session)
-          setLoading(false)
-          if (!autoGeoRequested.current) {
-            autoGeoRequested.current = true
-            window.setTimeout(() => {
-              if (userRef.current) void captureLocation(userRef.current)
-            }, 400)
-          }
-        })()
+        void startAdminSession(firebaseUser)
       },
       (error) => {
         console.error('Error de autenticación', error)
@@ -180,7 +200,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       active = false
       unsubscribe()
     }
-  }, [captureLocation])
+  }, [startAdminSession])
 
   const signInWithGoogle = useCallback(async () => {
     if (!firebaseConfigured) {
@@ -189,36 +209,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       )
     }
     try {
+      if (isNativeGoogleAuth) {
+        const googleUser = await signInWithNativeGoogle()
+        const idToken = googleUser.authentication?.idToken
+        if (!idToken) {
+          throw new Error('Google no devolvió un token de identidad válido.')
+        }
+        const credential = GoogleAuthProvider.credential(idToken)
+        const result = await signInWithCredential(auth, credential)
+        await startAdminSession(result.user)
+        return
+      }
       const result = await signInWithPopup(auth, googleProvider)
-      const session = fromFirebaseUser(result.user)
-      userRef.current = session
-      setUser(session)
-      await ensureUserDoc(result.user)
-      autoGeoRequested.current = true
-      void captureLocation(session)
+      await startAdminSession(result.user)
     } catch (error) {
       const code =
         typeof error === 'object' && error !== null && 'code' in error
           ? String((error as { code: unknown }).code)
           : ''
       if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment' ||
-        code === 'auth/cancelled-popup-request'
+        !isNativeGoogleAuth &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          code === 'auth/cancelled-popup-request')
       ) {
         await signInWithRedirect(auth, googleProvider)
         return
       }
       throw error
     }
-  }, [captureLocation])
+  }, [startAdminSession])
 
   const enterDemo = useCallback(async () => {
     startDemoSession()
     userRef.current = DEMO_USER
     setUser(DEMO_USER)
     setLoading(false)
-    await captureLocation(DEMO_USER)
+    if (!autoGeoRequested.current) {
+      autoGeoRequested.current = true
+      window.setTimeout(() => {
+        if (userRef.current) void captureLocation(userRef.current)
+      }, 800)
+    }
   }, [captureLocation])
 
   const useDemoLocation = useCallback(async () => {
@@ -240,11 +272,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null)
       setCoordinates(null)
       setGeoStatus('prompt')
+      setGeoError(null)
+      autoGeoRequested.current = false
       return
+    }
+    if (isNativeGoogleAuth) {
+      try {
+        await signOutNativeGoogle()
+      } catch (error) {
+        console.warn('No se pudo cerrar la sesión nativa de Google', error)
+      }
     }
     await firebaseSignOut(auth)
     setUser(null)
     setCoordinates(null)
+    setGeoStatus('prompt')
+    setGeoError(null)
     autoGeoRequested.current = false
   }, [])
 

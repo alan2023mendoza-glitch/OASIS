@@ -205,14 +205,14 @@ export function LoginPage() {
 
                 <div className="flex items-start gap-2 rounded-xl border border-line bg-surface2 px-3.5 py-3 text-[11px] leading-relaxed text-muted">
                   <MapPinned className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-green" />
-                  La cuenta administradora solicitará permiso de geolocalización obligatorio para
-                  validar perímetros y sedes.
+                  Después de ingresar podrás activar la geolocalización para validar perímetros y
+                  sedes sin bloquear el panel.
                 </div>
               </div>
             </div>
 
             <p className="mt-4 text-center text-[10px] leading-relaxed text-muted">
-              Al continuar aceptas el uso de tu ubicación para la operación empresarial.
+              Podrás activar el uso de tu ubicación para la operación empresarial.
               <br />
               Oasis de Mi Camello · com.micamello.oasis
             </p>
