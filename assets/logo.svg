@@ -1,0 +1,10 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Isotipo Oasis de Mi Camello">
+  <rect width="512" height="512" rx="116" fill="#0D0F12"/>
+  <rect x="18" y="18" width="476" height="476" rx="100" stroke="#232830" stroke-width="2"/>
+  <circle cx="256" cy="210" r="64" fill="#F4F4F0"/>
+  <circle cx="256" cy="210" r="98" stroke="#F4F4F0" stroke-opacity="0.22" stroke-width="2"/>
+  <path d="M86 344C142 344 170 288 212 288C242 288 258 324 282 324C314 324 334 278 372 278C404 278 418 308 426 344"
+        stroke="#F4F4F0" stroke-width="20" stroke-linecap="round"/>
+  <path d="M86 388H426" stroke="#F4F4F0" stroke-opacity="0.32" stroke-width="10" stroke-linecap="round"/>
+  <path d="M86 388H180" stroke="#F4F4F0" stroke-width="10" stroke-linecap="round"/>
+</svg>

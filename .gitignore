@@ -1,0 +1,20 @@
+node_modules
+dist
+dist-ssr
+*.local
+.env
+.env.*
+!.env.example
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+ios
+*.log
+
+# Android build outputs
+android/.gradle
+android/.idea
+android/build
+android/app/build
+android/local.properties
+android/capacitor-cordova-android-plugins/build

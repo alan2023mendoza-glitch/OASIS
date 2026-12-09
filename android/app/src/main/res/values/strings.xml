@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Oasis de Mi Camello</string>
+    <string name="title_activity_main">Oasis de Mi Camello</string>
+    <string name="package_name">com.micamello.oasis</string>
+    <string name="custom_url_scheme">com.micamello.oasis</string>
+</resources>

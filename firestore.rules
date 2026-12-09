@@ -1,0 +1,157 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function userDoc(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(userDoc(request.auth.uid))
+        && get(userDoc(request.auth.uid)).data.role == 'admin';
+    }
+
+    function companyDoc(companyId) {
+      return /databases/$(database)/documents/companies/$(companyId);
+    }
+
+    function memberDoc(companyId, memberId) {
+      return /databases/$(database)/documents/companies/$(companyId)/members/$(memberId);
+    }
+
+    function isCompanyOwner(companyId) {
+      return isAdmin()
+        && exists(companyDoc(companyId))
+        && get(companyDoc(companyId)).data.ownerUid == request.auth.uid;
+    }
+
+    function authEmail() {
+      return signedIn() && request.auth.token.email != null
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function emailMatches(value) {
+      return signedIn()
+        && value is string
+        && value.lower() == authEmail();
+    }
+
+    function isMemberSelf(companyId, memberId) {
+      return signedIn()
+        && exists(memberDoc(companyId, memberId))
+        && emailMatches(get(memberDoc(companyId, memberId)).data.email);
+    }
+
+    // Se conserva la ruta existente de perfiles de usuario.
+    match /users/{userId} {
+      allow read, write: if isSelf(userId);
+    }
+
+    match /users/{userId}/{document=**} {
+      allow read, write: if isSelf(userId);
+    }
+
+    // Se conserva la ruta existente de reseñas de la app.
+    match /app_reviews/{userId} {
+      allow read, write: if isSelf(userId);
+    }
+
+    match /companies/{companyId} {
+      allow read: if isCompanyOwner(companyId);
+      allow create: if isAdmin()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == 'standby'
+        && request.resource.data.verification.status == 'pending'
+        && request.resource.data.name is string
+        && request.resource.data.contactEmail is string
+        && request.resource.data.address is string
+        && request.resource.data.timezone is string
+        && request.resource.data.lat is number
+        && request.resource.data.lng is number
+        && request.resource.data.workerLimit is number
+        && request.resource.data.planTier in ['personal', 'edu', 'corporate'];
+      allow update: if isCompanyOwner(companyId)
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+      allow delete: if isCompanyOwner(companyId);
+    }
+
+    match /companies/{companyId}/areas/{areaId} {
+      allow read, write: if isCompanyOwner(companyId);
+    }
+
+    match /companies/{companyId}/members/{memberId} {
+      allow read: if isCompanyOwner(companyId)
+        || isMemberSelf(companyId, memberId);
+      allow create, update, delete: if isCompanyOwner(companyId);
+    }
+
+    match /companies/{companyId}/attendance/{recordId} {
+      allow read: if isCompanyOwner(companyId)
+        || (resource.data.memberId is string
+          && isMemberSelf(companyId, resource.data.memberId));
+      allow create, update, delete: if isCompanyOwner(companyId);
+    }
+
+    match /companies/{companyId}/deductions/{deductionId} {
+      allow read: if isCompanyOwner(companyId)
+        || (resource.data.memberId is string
+          && isMemberSelf(companyId, resource.data.memberId));
+      allow create, update, delete: if isCompanyOwner(companyId);
+    }
+
+    match /companies/{companyId}/geo_events/{eventId} {
+      allow read: if isCompanyOwner(companyId)
+        || (resource.data.memberId is string
+          && isMemberSelf(companyId, resource.data.memberId));
+      allow create: if isCompanyOwner(companyId)
+        || (signedIn()
+          && request.resource.data.memberId is string
+          && isMemberSelf(companyId, request.resource.data.memberId));
+      allow update, delete: if isCompanyOwner(companyId);
+    }
+
+    match /companies/{companyId}/templates/{templateId} {
+      allow read: if isCompanyOwner(companyId);
+      allow create, update, delete: if isCompanyOwner(companyId);
+    }
+
+    match /companies/{companyId}/settings/{settingsId} {
+      allow read: if isCompanyOwner(companyId);
+      allow create, update, delete: if isCompanyOwner(companyId);
+    }
+
+    match /code_requests/{requestId} {
+      // El trabajador puede consultar sus propias solicitudes; el administrador
+      // puede listar las pendientes para cruzarlas con un área.
+      allow read: if isAdmin()
+        || emailMatches(resource.data.workerEmail);
+
+      // La solicitud nace sin empresa, área ni código. Solo se completa cuando
+      // un administrador agrega el correo dentro de un área.
+      allow create: if signedIn()
+        && request.resource.data.status == 'pending_area_match'
+        && request.resource.data.companyId == null
+        && request.resource.data.areaId == null
+        && request.resource.data.code == null
+        && request.resource.data.workerEmail is string
+        && emailMatches(request.resource.data.workerEmail);
+
+      allow update: if isAdmin()
+        || (emailMatches(resource.data.workerEmail)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'usedAt', 'workerUid'])
+          && request.resource.data.status == 'used');
+
+      allow delete: if isAdmin();
+    }
+  }
+}

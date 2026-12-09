@@ -1,0 +1,702 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  Layers,
+  Receipt,
+  UserPlus,
+  UserX,
+} from 'lucide-react'
+import { Modal } from '../ui/Modal'
+import { Button } from '../ui/Button'
+import { Field, Input, Select, Textarea } from '../ui/Field'
+import { Toggle } from '../ui/Toggle'
+import { Badge } from '../ui/Badge'
+import { useToast } from '../../context/ToastContext'
+import { useData } from '../../context/DataContext'
+import {
+  createArea,
+  createDeduction,
+  createMember,
+  recordAbsence,
+  terminateMember,
+} from '../../lib/services'
+import { buildTerminationMessage } from '../../lib/messages'
+import { formatMoney, formatMinutes } from '../../lib/utils'
+import type {
+  Area,
+  Company,
+  CompanySettings,
+  Deduction,
+  Member,
+  MemberGender,
+} from '../../lib/types'
+
+export function AddAreaModal({
+  open,
+  onClose,
+  company,
+}: {
+  open: boolean
+  onClose: () => void
+  company: Company
+}) {
+  const toast = useToast()
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (open) {
+      setName('')
+      setDescription('')
+    }
+  }, [open])
+
+  const submit = async () => {
+    if (!name.trim()) {
+      toast.error('Nombre requerido', 'Escribe el nombre del área (Bodega, Ventas, Planta, Caja…).')
+      return
+    }
+    setBusy(true)
+    try {
+      await createArea(company.id, name, description)
+      toast.success('Área creada', `${name.trim()} ya forma parte de ${company.name}.`)
+      onClose()
+    } catch (error) {
+      toast.error('No se pudo crear el área', error instanceof Error ? error.message : undefined)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Nueva área"
+      description={`Agrega un área a ${company.name}. Ejemplos: Bodega, Ventas, Planta o Caja.`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button onClick={submit} loading={busy}>
+            <Layers className="h-4 w-4" />
+            Crear área
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Nombre del área" htmlFor="area-name">
+          <Input
+            id="area-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Ej. Bodega"
+            autoFocus
+          />
+        </Field>
+        <Field label="Descripción" hint="Opcional" htmlFor="area-desc">
+          <Textarea
+            id="area-desc"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            placeholder="Responsabilidades o notas del área"
+            rows={3}
+          />
+        </Field>
+      </div>
+    </Modal>
+  )
+}
+
+export function AddMemberModal({
+  open,
+  onClose,
+  company,
+  areas,
+  defaultAreaId,
+}: {
+  open: boolean
+  onClose: () => void
+  company: Company
+  areas: Area[]
+  defaultAreaId?: string
+}) {
+  const toast = useToast()
+  const { getBundle, pendingForEmail } = useData()
+  const bundle = getBundle(company.id)
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [phone, setPhone] = useState('')
+  const [gender, setGender] = useState<MemberGender>('neutro')
+  const [areaId, setAreaId] = useState(defaultAreaId ?? '')
+  const [notes, setNotes] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const workerCount = bundle.members.filter((member) => member.status !== 'terminated_auto').length
+  const matches = useMemo(() => pendingForEmail(email), [email, pendingForEmail])
+
+  useEffect(() => {
+    if (open) {
+      setName('')
+      setEmail('')
+      setPhone('')
+      setGender('neutro')
+      setAreaId(defaultAreaId ?? areas[0]?.id ?? '')
+      setNotes('')
+    }
+  }, [open, defaultAreaId, areas])
+
+  const submit = async () => {
+    if (!name.trim() || !email.trim() || !areaId) {
+      toast.error('Datos incompletos', 'Nombre, correo y área son obligatorios.')
+      return
+    }
+    setBusy(true)
+    try {
+      const member = await createMember(company, {
+        name,
+        email,
+        phone,
+        gender,
+        areaId,
+        notes,
+      })
+      toast.success(
+        'Trabajador agregado',
+        company.status === 'active'
+          ? `Código ${member.code ?? ''} generado y vinculado a ${member.email}.`
+          : 'Empresa en stand-by: el código queda retenido hasta la verificación.',
+      )
+      if (matches.length > 0) {
+        toast.success(
+          'Solicitud vinculada',
+          `Se cruzó automáticamente ${matches.length} solicitud(es) pendiente(s) de Mi Camello.`,
+        )
+      }
+      onClose()
+    } catch (error) {
+      toast.error('No se pudo agregar', error instanceof Error ? error.message : undefined)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Agregar trabajador"
+      description="Al guardar, Oasis cruza el correo con las solicitudes pendientes de Mi Camello y emite un código de un solo uso."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button onClick={submit} loading={busy} disabled={areas.length === 0}>
+            <UserPlus className="h-4 w-4" />
+            Agregar y emitir código
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {areas.length === 0 ? (
+          <div className="rounded-xl border border-accent-amber/25 bg-accent-amber/5 px-3.5 py-3 text-xs text-muted">
+            Primero crea un área para esta empresa.
+          </div>
+        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Nombre completo" htmlFor="member-name">
+                <Input
+                  id="member-name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="Ej. María Fernanda López"
+                  autoFocus
+                />
+              </Field>
+              <Field label="Correo" hint="clave para el cruce" htmlFor="member-email">
+                <Input
+                  id="member-email"
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="persona@correo.com"
+                />
+              </Field>
+            </div>
+
+            {email.trim() && (
+              <div
+                className={
+                  matches.length > 0
+                    ? 'rounded-xl border border-accent-green/30 bg-accent-green/5 px-3.5 py-3 text-xs text-accent-green'
+                    : 'rounded-xl border border-line bg-surface2 px-3.5 py-3 text-xs text-muted'
+                }
+              >
+                {matches.length > 0 ? (
+                  <span className="flex items-center gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Solicitud encontrada en Mi Camello ({matches[0].workerName ?? matches[0].workerEmail}).
+                    Se marcará lista para entrega automática al guardar.
+                  </span>
+                ) : (
+                  <span>
+                    Sin solicitud previa. Se creará el pre-registro y el código quedará listo para
+                    entrega automática.
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="WhatsApp" hint="opcional" htmlFor="member-phone">
+                <Input
+                  id="member-phone"
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value)}
+                  placeholder="+593 99 000 0000"
+                />
+              </Field>
+              <Field label="Género" htmlFor="member-gender">
+                <Select
+                  id="member-gender"
+                  value={gender}
+                  onChange={(event) => setGender(event.target.value as MemberGender)}
+                >
+                  <option value="femenino">Femenino</option>
+                  <option value="masculino">Masculino</option>
+                  <option value="neutro">Neutro / no especifica</option>
+                </Select>
+              </Field>
+            </div>
+
+            <Field label="Área" htmlFor="member-area">
+              <Select
+                id="member-area"
+                value={areaId}
+                onChange={(event) => setAreaId(event.target.value)}
+              >
+                {areas.map((area) => (
+                  <option key={area.id} value={area.id}>
+                    {area.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+
+            <Field label="Notas" hint="opcional" htmlFor="member-notes">
+              <Textarea
+                id="member-notes"
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                rows={2}
+                placeholder="Turno, referencia o novedad"
+              />
+            </Field>
+
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface2 px-3.5 py-3 text-[11px] text-muted">
+              <Badge tone="neutral">
+                {workerCount}/{company.workerLimit} trabajadores
+              </Badge>
+              <span>Plan {company.planTier === 'corporate' ? 'corporativo' : company.planTier === 'edu' ? 'institucional' : 'personal'}</span>
+              {company.status !== 'active' && (
+                <span className="text-accent-amber">· empresa en verificación</span>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+export function DeductionModal({
+  open,
+  onClose,
+  company,
+  member,
+  createdBy,
+}: {
+  open: boolean
+  onClose: () => void
+  company: Company
+  member: Member | null
+  createdBy: string
+}) {
+  const toast = useToast()
+  const [concept, setConcept] = useState('')
+  const [amount, setAmount] = useState('10.00')
+  const [mode, setMode] = useState<'direct' | 'installments'>('direct')
+  const [maxMonths, setMaxMonths] = useState('3')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (open) {
+      setConcept('')
+      setAmount('10.00')
+      setMode('direct')
+      setMaxMonths('3')
+    }
+  }, [open])
+
+  const submit = async () => {
+    if (!member) return
+    const value = Number(amount)
+    if (!concept.trim() || !Number.isFinite(value) || value <= 0) {
+      toast.error('Datos inválidos', 'Describe el insumo y usa un monto mayor a cero.')
+      return
+    }
+    setBusy(true)
+    try {
+      await createDeduction({
+        companyId: company.id,
+        memberId: member.id,
+        areaId: member.areaId,
+        concept,
+        amount: value,
+        mode,
+        maxMonths: mode === 'installments' ? Number(maxMonths) : undefined,
+        createdBy,
+      })
+      toast.success(
+        'Descuento registrado',
+        mode === 'direct'
+          ? 'Se aplicará el 100% en el siguiente cierre.'
+          : 'El trabajador podrá elegir pago directo o en cuotas desde Mi Camello.',
+      )
+      onClose()
+    } catch (error) {
+      toast.error('No se pudo registrar', error instanceof Error ? error.message : undefined)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Descuento por insumos o materiales"
+      description={
+        member
+          ? `${member.name} · ${company.name}. Elige cobro directo o permite cuotas dentro del plazo autorizado.`
+          : undefined
+      }
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button onClick={submit} loading={busy}>
+            <Receipt className="h-4 w-4" />
+            Registrar descuento
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Concepto" htmlFor="ded-concept">
+          <Input
+            id="ded-concept"
+            value={concept}
+            onChange={(event) => setConcept(event.target.value)}
+            placeholder="Ej. Kit de herramientas, insumos, uniforme…"
+            autoFocus
+          />
+        </Field>
+        <Field label="Monto (USD)" htmlFor="ded-amount">
+          <Input
+            id="ded-amount"
+            type="number"
+            min="0.01"
+            step="0.01"
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
+          />
+        </Field>
+
+        <div className="grid gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setMode('direct')}
+            className={`rounded-2xl border p-4 text-left transition ${
+              mode === 'direct'
+                ? 'border-accent-green/50 bg-accent-green/5'
+                : 'border-line bg-surface2 hover:border-accent-green/30'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-content">Descuento directo</p>
+              {mode === 'direct' && <CheckCircle2 className="h-4 w-4 text-accent-green" />}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              100% del valor en el siguiente cierre de nómina.
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('installments')}
+            className={`rounded-2xl border p-4 text-left transition ${
+              mode === 'installments'
+                ? 'border-accent-amber/50 bg-accent-amber/5'
+                : 'border-line bg-surface2 hover:border-accent-amber/30'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-content">Permitir cuotas</p>
+              {mode === 'installments' && <CheckCircle2 className="h-4 w-4 text-accent-amber" />}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              El trabajador elige pago directo, semanal o mensual dentro del plazo.
+            </p>
+          </button>
+        </div>
+
+        {mode === 'installments' && (
+          <Field
+            label="Plazo máximo autorizado"
+            hint={`${maxMonths} meses`}
+            htmlFor="ded-months"
+          >
+            <div className="space-y-2">
+              <input
+                id="ded-months"
+                type="range"
+                min={1}
+                max={12}
+                step={1}
+                value={maxMonths}
+                onChange={(event) => setMaxMonths(event.target.value)}
+                className="w-full"
+              />
+              <div className="flex items-center justify-between text-[10px] text-muted">
+                <span>1 mes</span>
+                <span>12 meses</span>
+              </div>
+            </div>
+          </Field>
+        )}
+
+        {mode === 'installments' && (
+          <div className="rounded-xl border border-accent-amber/25 bg-accent-amber/5 px-3.5 py-3 text-xs leading-relaxed text-muted">
+            El descuento quedará en estado{' '}
+            <span className="font-semibold text-accent-amber">pending_worker_choice</span>. En Mi
+            Camello el trabajador verá {formatMoney(Number(amount) || 0)} y podrá elegir cómo pagarlo.
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+export function AbsenceModal({
+  open,
+  onClose,
+  company,
+  member,
+  settings,
+  areaName,
+}: {
+  open: boolean
+  onClose: () => void
+  company: Company
+  member: Member | null
+  settings: CompanySettings | null
+  areaName: string
+}) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const limit = settings?.absenceLimit ?? 3
+  const nextCount = (member?.absenceCount ?? 0) + 1
+  const willTerminate = (settings?.autoTermination ?? true) && nextCount > limit
+
+  const submit = async () => {
+    if (!member) return
+    setBusy(true)
+    try {
+      const result = await recordAbsence(company, member, areaName, settings)
+      if (result.terminated) {
+        toast.error(
+          'Baja automática ejecutada',
+          `Se superó el límite de ${limit} faltas. El cierre de ciclo se redactó con suavidad psicológica.`,
+        )
+      } else {
+        toast.success('Falta registrada', `${nextCount} de ${limit} inasistencias permitidas.`)
+      }
+      onClose()
+    } catch (error) {
+      toast.error('No se pudo registrar', error instanceof Error ? error.message : undefined)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title="Registrar inasistencia"
+      description={member ? `${member.name} · ${areaName}` : undefined}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button variant={willTerminate ? 'danger' : 'amber'} onClick={submit} loading={busy}>
+            <AlertTriangle className="h-4 w-4" />
+            {willTerminate ? 'Registrar y dar de baja' : 'Registrar falta'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-xl border border-line bg-surface2 p-3">
+            <p className="label">Faltas actuales</p>
+            <p className="mt-1 font-display text-2xl font-semibold text-content">
+              {member?.absenceCount ?? 0}
+            </p>
+          </div>
+          <div className="rounded-xl border border-line bg-surface2 p-3">
+            <p className="label">Límite</p>
+            <p className="mt-1 font-display text-2xl font-semibold text-content">{limit}</p>
+          </div>
+        </div>
+        <p className="text-xs leading-relaxed text-muted">
+          Se registrará una novedad de inasistencia para hoy y se actualizará el contador del
+          trabajador. Los mensajes de WhatsApp se preparan según el número de faltas.
+        </p>
+        {willTerminate && (
+          <div className="rounded-xl border border-accent-red/30 bg-accent-red/5 px-3.5 py-3 text-xs leading-relaxed text-accent-red">
+            <span className="font-semibold">Atención:</span> esta falta supera el límite. El sistema
+            cambiará el estado a <span className="font-mono">terminated_auto</span>, lo desvinculará
+            del área y generará el mensaje de cierre de ciclo según su género registrado.
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+export function TerminateModal({
+  open,
+  onClose,
+  company,
+  member,
+  areaName,
+}: {
+  open: boolean
+  onClose: () => void
+  company: Company
+  member: Member | null
+  areaName: string
+}) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+
+  const preview = useMemo(() => {
+    if (!member) return null
+    return buildTerminationMessage({
+      name: member.name,
+      company: company.name,
+      area: areaName || 'tu área',
+      gender: member.gender,
+    })
+  }, [member, company.name, areaName])
+
+  useEffect(() => {
+    if (open) setConfirm(false)
+  }, [open])
+
+  const submit = async () => {
+    if (!member) return
+    setBusy(true)
+    try {
+      await terminateMember(company, member, areaName)
+      toast.success('Baja manual registrada', 'Se generó un mensaje de cierre de ciclo respetuoso.')
+      onClose()
+    } catch (error) {
+      toast.error('No se pudo dar de baja', error instanceof Error ? error.message : undefined)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Dar de baja al trabajador"
+      description="El vínculo con el área se archivará y se generará un mensaje de cierre de ciclo redactado con suavidad psicológica según el género registrado."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button variant="danger" onClick={submit} loading={busy} disabled={!confirm}>
+            <UserX className="h-4 w-4" />
+            Confirmar baja
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {member && (
+          <div className="flex items-center gap-3 rounded-xl border border-line bg-surface2 p-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface font-display text-xs font-bold text-content">
+              {member.name.slice(0, 2).toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-content">{member.name}</p>
+              <p className="text-[11px] text-muted">
+                {member.email} · {areaName || 'Sin área'} · Género {member.gender}
+              </p>
+            </div>
+            <Badge tone="red" className="ml-auto">
+              {member.absenceCount} faltas
+            </Badge>
+          </div>
+        )}
+
+        {preview && (
+          <div>
+            <p className="label">Vista previa del mensaje</p>
+            <p className="mt-1.5 rounded-xl border border-line bg-surface2 px-3.5 py-3 text-xs leading-relaxed text-content">
+              {preview.message}
+            </p>
+            <p className="mt-1.5 text-[10px] text-muted">
+              Variante {preview.variantId} · selección dinámica por género {preview.gender}.
+            </p>
+          </div>
+        )}
+
+        <div className="rounded-xl border border-line bg-surface2 px-3.5 py-3">
+          <Toggle
+            checked={confirm}
+            onChange={setConfirm}
+            label="Confirmo la baja del trabajador"
+            description="Esta acción cambia el estado y desvincula al trabajador del área."
+          />
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+export function AbsenceSummary({ minutes }: { minutes: number }) {
+  return (
+    <span className="inline-flex items-center gap-1 text-[11px] text-muted">
+      <CalendarClock className="h-3.5 w-3.5" />
+      {formatMinutes(minutes)} no trabajados
+    </span>
+  )
+}

@@ -1,0 +1,191 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0d0f12;
+  --surface: #14171c;
+  --surface-2: #1b1f26;
+  --border: #232830;
+  --text: #f4f4f0;
+  --text-invert: #0d0f12;
+  --muted: #9aa3af;
+  --ring: rgba(16, 185, 129, 0.22);
+  color-scheme: dark;
+}
+
+[data-theme='light'] {
+  --bg: #eaeae5;
+  --surface: #f4f4f0;
+  --surface-2: #ddddd5;
+  --border: #d0d0c7;
+  --text: #14171c;
+  --text-invert: #f4f4f0;
+  --muted: #5f6673;
+  --ring: rgba(16, 185, 129, 0.22);
+  color-scheme: light;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-content antialiased;
+    background-image:
+      radial-gradient(1100px 560px at 85% -10%, rgba(16, 185, 129, 0.07), transparent 62%),
+      radial-gradient(900px 520px at 5% 108%, rgba(217, 119, 6, 0.05), transparent 60%);
+    background-attachment: fixed;
+  }
+
+  [data-theme='light'] body {
+    background-image:
+      radial-gradient(1000px 520px at 88% -8%, rgba(16, 185, 129, 0.09), transparent 60%),
+      radial-gradient(800px 460px at 0% 105%, rgba(217, 119, 6, 0.06), transparent 58%);
+  }
+
+  ::selection {
+    background: rgba(16, 185, 129, 0.28);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+    border: 2px solid var(--bg);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--muted);
+  }
+
+  input[type='range'] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+  }
+
+  input[type='range']::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  input[type='range']::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    margin-top: -7px;
+    height: 18px;
+    width: 18px;
+    border-radius: 999px;
+    background: #10b981;
+    border: 3px solid var(--surface);
+    box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.35), 0 6px 18px -6px rgba(16, 185, 129, 0.55);
+    cursor: pointer;
+  }
+
+  input[type='range']::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  input[type='range']::-moz-range-thumb {
+    height: 16px;
+    width: 16px;
+    border-radius: 999px;
+    background: #10b981;
+    border: 3px solid var(--surface);
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-line bg-surface shadow-soft;
+  }
+
+  .panel {
+    @apply rounded-2xl border border-line bg-surface;
+  }
+
+  .label {
+    @apply text-[11px] font-semibold uppercase tracking-[0.16em] text-muted;
+  }
+
+  .field {
+    @apply w-full rounded-xl border border-line bg-surface2 px-3.5 py-2.5 text-sm text-content outline-none transition placeholder:text-muted focus:border-accent-green/70 focus:ring-2;
+    --tw-ring-color: var(--ring);
+  }
+
+  .field:disabled {
+    @apply cursor-not-allowed opacity-60;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-surface2 px-2.5 py-1 text-[11px] font-semibold;
+  }
+
+  .divide-line > * + * {
+    @apply border-t border-line;
+  }
+
+  .hide-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .hide-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .grid-fade {
+    background-image:
+      linear-gradient(var(--border) 1px, transparent 1px),
+      linear-gradient(90deg, var(--border) 1px, transparent 1px);
+    background-size: 36px 36px;
+    mask-image: radial-gradient(circle at center, black 30%, transparent 78%);
+  }
+}
+
+@keyframes skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.skeleton {
+  animation: skeleton-pulse 1.6s ease-in-out infinite;
+  background: var(--surface-2);
+  border-radius: 0.75rem;
+}

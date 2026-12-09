@@ -1,0 +1,13 @@
+<svg width="1024" height="256" viewBox="0 0 1024 256" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Oasis de Mi Camello">
+  <rect x="8" y="24" width="208" height="208" rx="52" fill="#0D0F12"/>
+  <rect x="15" y="31" width="194" height="194" rx="41" stroke="#232830" stroke-width="1.5"/>
+  <circle cx="112" cy="110" r="25" fill="#F4F4F0"/>
+  <circle cx="112" cy="110" r="39" stroke="#F4F4F0" stroke-opacity="0.22" stroke-width="1.4"/>
+  <path d="M45 164C67 164 78 142 94 142C106 142 112 156 122 156C135 156 143 138 158 138C170 138 176 150 179 164"
+        stroke="#F4F4F0" stroke-width="8" stroke-linecap="round"/>
+  <path d="M45 182H179" stroke="#F4F4F0" stroke-opacity="0.32" stroke-width="4" stroke-linecap="round"/>
+  <path d="M45 182H83" stroke="#F4F4F0" stroke-width="4" stroke-linecap="round"/>
+  <text x="256" y="118" fill="#F4F4F0" font-family="Sora, Inter, sans-serif" font-size="58" font-weight="800" letter-spacing="1">OASIS</text>
+  <text x="258" y="166" fill="#9AA3AF" font-family="Inter, sans-serif" font-size="25" font-weight="600" letter-spacing="7">DE MI CAMELLO</text>
+  <rect x="258" y="188" width="64" height="4" rx="2" fill="#10B981"/>
+</svg>
