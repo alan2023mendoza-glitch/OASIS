@@ -1,4 +1,4 @@
-import type { WhatsAppTemplate } from './types'
+import type { MemberGender, WhatsAppTemplate } from './types'
 
 export const TEMPLATE_VARIABLES = [
   '{nombre}',
@@ -13,9 +13,12 @@ export type TemplateVariable = (typeof TEMPLATE_VARIABLES)[number]
 export const TEMPLATE_LABELS: Record<string, string> = {
   bathroom_overstay: 'Exceso en baño / descanso',
   perimeter_exit: 'Salida del perímetro',
-  absence_1: 'Inasistencia día 1',
-  absence_2: 'Inasistencia día 2',
+  absence_1: 'Ánimo por inasistencia · día 1',
+  absence_2: 'Ánimo por inasistencia · día 2',
   absence_limit: 'Límite de faltas alcanzado',
+  dismissal_masculino: 'Despido / cierre de ciclo · masculino',
+  dismissal_femenino: 'Despido / cierre de ciclo · femenino',
+  dismissal_neutro: 'Despido / cierre de ciclo · neutro',
 }
 
 export interface DefaultTemplate {
@@ -30,50 +33,82 @@ export interface DefaultTemplate {
 export const DEFAULT_TEMPLATES: DefaultTemplate[] = [
   {
     key: 'bathroom_overstay',
-    title: 'Exceso en zona de baño / descanso',
-    body:
-      'Hola {nombre}, te saludamos de {empresa}. Notamos que llevas {minutos} minutos en la zona de descanso de tu área de {area}. Te pedimos amablemente regresar para cuidar tu jornada y tu equipo. Gracias por tu comprensión.',
+    title: 'Aviso de exceso de tiempo en baño/descanso',
+    body: 'Hola {nombre}, has superado los {minutos} min permitidos en área de descanso en {empresa}. Por favor retoma tu puesto.',
     active: true,
     system: true,
     order: 10,
   },
   {
     key: 'perimeter_exit',
-    title: 'Salida del perímetro de trabajo',
-    body:
-      'Hola {nombre}, de {empresa}. En este momento detectamos que estás fuera del perímetro autorizado de tu área de {area}. Si se trata de una gestión de trabajo, avísale a tu supervisor; de lo contrario te esperamos de vuelta para continuar tu jornada. Gracias.',
+    title: 'Aviso de salida de perímetro',
+    body: 'Alerta operativa {empresa}: {nombre}, detectamos salida fuera del radio laboral en horario activo.',
     active: true,
     system: true,
     order: 20,
   },
   {
     key: 'absence_1',
-    title: 'Inasistencia · día 1 (mensaje cálido)',
-    body:
-      'Hola {nombre}, te escribimos de {empresa} con cariño. Hoy no registramos tu asistencia en {area}. Sabemos que pueden pasar imprevistos: cuídate y, si puedes, cuéntanos cómo estás. Tu lugar y tu familia cuentan con tu esfuerzo. Te esperamos.',
+    title: 'Mensaje de ánimo · 1 falta',
+    body: 'Hola {nombre}, te extrañamos hoy en {empresa}. Recuerda que tu esfuerzo es el motor de tu familia y valoramos mucho tu trabajo.',
     active: true,
     system: true,
     order: 30,
   },
   {
     key: 'absence_2',
-    title: 'Inasistencia · día 2 (ánimo y motivación)',
-    body:
-      'Hola {nombre}, desde {empresa} pensamos en ti. Llevas {dias_falta} días sin asistir a {area} y no queremos que pierdas tu empleo por una situación pasajera. Si necesitas apoyo o ajustar algo, estamos para escucharte. Anímate a volver, tu equipo te espera.',
+    title: 'Mensaje de ánimo · 2 faltas',
+    body: 'Hola {nombre}, te extrañamos estos {dias_falta} días en {empresa}. Recuerda que tu esfuerzo es el motor de tu familia y valoramos mucho tu trabajo. Cuídate y vuelve cuando puedas: tu equipo te espera.',
     active: true,
     system: true,
     order: 40,
   },
   {
     key: 'absence_limit',
-    title: 'Límite de faltas · aviso formal suavizado',
-    body:
-      'Hola {nombre}, te contactamos de {empresa}. Has alcanzado el límite de {dias_falta} inasistencias registradas en {area}. Queremos conversar contigo con respeto y buscar juntos la mejor decisión. Por favor comunícate con tu supervisor para revisar tu situación.',
+    title: 'Límite de faltas · aviso suavizado',
+    body: 'Hola {nombre}, te contactamos de {empresa}. Has alcanzado el límite de {dias_falta} inasistencias registradas en {area}. Queremos conversar contigo con respeto y buscar juntos la mejor decisión. Por favor comunícate con tu supervisor para revisar tu situación.',
     active: true,
     system: true,
     order: 50,
   },
+  {
+    key: 'dismissal_masculino',
+    title: 'Notificación de despido · Estimado (masculino)',
+    body: 'Estimado {nombre}: te escribimos de {empresa} con respeto y gratitud. Tu ciclo en el área de {area} ha concluido y tu puesto ya no se encuentra disponible. Agradecemos tu tiempo y esfuerzo, y te deseamos el mayor de los éxitos. Tu Certificado Laboral ya fue generado y te lo compartimos adjunto. Las puertas quedan abiertas para una futura oportunidad.',
+    active: true,
+    system: true,
+    order: 60,
+  },
+  {
+    key: 'dismissal_femenino',
+    title: 'Notificación de despido · Estimada (femenino)',
+    body: 'Estimada {nombre}: te escribimos de {empresa} con respeto y gratitud. Tu ciclo en el área de {area} ha concluido y tu puesto ya no se encuentra disponible. Agradecemos tu tiempo y esfuerzo, y te deseamos el mayor de los éxitos. Tu Certificado Laboral ya fue generado y te lo compartimos adjunto. Las puertas quedan abiertas para una futura oportunidad.',
+    active: true,
+    system: true,
+    order: 70,
+  },
+  {
+    key: 'dismissal_neutro',
+    title: 'Notificación de despido · neutro',
+    body: 'Hola {nombre}: te escribimos de {empresa} con respeto y gratitud. Tu ciclo en el área de {area} ha concluido y tu puesto ya no se encuentra disponible. Agradecemos tu tiempo y esfuerzo, y te deseamos el mayor de los éxitos. Tu Certificado Laboral ya fue generado y te lo compartimos adjunto. Las puertas quedan abiertas para una futura oportunidad.',
+    active: true,
+    system: true,
+    order: 80,
+  },
 ]
+
+export function dismissalTemplateKey(gender: MemberGender): string {
+  return gender === 'masculino' ? 'dismissal_masculino' : gender === 'femenino' ? 'dismissal_femenino' : 'dismissal_neutro'
+}
+
+/** Plantillas efectivas: las guardadas ganan; las que falten se precargan con el modelo. */
+export function effectiveTemplates(saved: WhatsAppTemplate[], companyId: string): WhatsAppTemplate[] {
+  const byKey = new Map(saved.map((template) => [template.key, template]))
+  const now = Date.now()
+  return DEFAULT_TEMPLATES.map((def) => byKey.get(def.key) ?? templateToDoc(companyId, def, now)).concat(
+    saved.filter((template) => !DEFAULT_TEMPLATES.some((def) => def.key === template.key)),
+  )
+}
 
 export function renderTemplate(
   body: string,

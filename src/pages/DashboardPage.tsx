@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowUpRight,
@@ -7,21 +7,27 @@ import {
   Inbox,
   KeyRound,
   Plus,
+  Search,
   Sparkles,
   Users,
   Wallet,
 } from 'lucide-react'
+import { useLanguage } from '../context/LanguageContext'
+import { companyMatchesSearch } from '../lib/utils'
 import { useAuth } from '../context/AuthContext'
 import { useData } from '../context/DataContext'
 import { CompanyTree } from '../components/tree/CompanyTree'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
-import { formatDateTime } from '../lib/utils'
+import { formatDateTime , isTerminatedStatus} from '../lib/utils'
 
 export function DashboardPage() {
   const { user } = useAuth()
   const { companies, bundles, pendingRequests } = useData()
+  const { t } = useLanguage()
+  const [companySearch, setCompanySearch] = useState('')
+  const visibleCompanies = companies.filter((company) => companyMatchesSearch(company, companySearch))
 
   const stats = useMemo(() => {
     let activeWorkers = 0
@@ -35,7 +41,7 @@ export function DashboardPage() {
       activeWorkers += bundle.members.filter((member) => member.status === 'active').length
       standbyWorkers += bundle.members.filter((member) => member.status === 'standby').length
       readyCodes += bundle.members.filter(
-        (member) => member.codeStatus === 'ready' && member.status !== 'terminated_auto',
+        (member) => member.codeStatus === 'ready' && !isTerminatedStatus(member.status),
       ).length
       bundle.deductions
         .filter((deduction) => deduction.status !== 'paid')
@@ -55,6 +61,7 @@ export function DashboardPage() {
 
   const pending = pendingRequests.filter((request) => request.status === 'pending_area_match')
 
+  const firstCompanyId = companies[0]?.id
   const cards = [
     {
       label: 'Empresas',
@@ -62,13 +69,15 @@ export function DashboardPage() {
       hint: `${companies.filter((company) => company.status === 'active').length} activas`,
       icon: Building2,
       tone: 'text-accent-green',
+      href: '#empresas',
     },
     {
-      label: 'Trabajadores activos',
+      label: t('activeWorkers'),
       value: stats.activeWorkers,
       hint: `${stats.standbyWorkers} en stand-by`,
       icon: Users,
       tone: 'text-sky-400',
+      href: firstCompanyId ? `/companies/${firstCompanyId}/attendance` : '#empresas',
     },
     {
       label: 'Solicitudes pendientes',
@@ -76,6 +85,7 @@ export function DashboardPage() {
       hint: 'esperando área',
       icon: Inbox,
       tone: 'text-accent-amber',
+      href: '/requests',
     },
     {
       label: 'Códigos listos',
@@ -83,6 +93,7 @@ export function DashboardPage() {
       hint: 'entrega automática',
       icon: KeyRound,
       tone: 'text-accent-green',
+      href: '/requests',
     },
     {
       label: 'Descuentos activos',
@@ -90,6 +101,7 @@ export function DashboardPage() {
       hint: `$${stats.totalDeductionAmount.toFixed(2)} acumulados`,
       icon: Wallet,
       tone: 'text-accent-amber',
+      href: firstCompanyId ? `/companies/${firstCompanyId}/deductions` : '#empresas',
     },
   ]
 
@@ -135,16 +147,16 @@ export function DashboardPage() {
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {cards.map((card) => (
-          <div key={card.label} className="card p-4">
-            <div className="flex items-center justify-between">
+          <Link key={card.label} to={card.href} className="card p-4 transition hover:border-accent-green/50">
+            <div className="flex items-center justify-between gap-2">
               <p className="label">{card.label}</p>
-              <card.icon className={`h-4 w-4 ${card.tone}`} />
+              <card.icon className={`h-4 w-4 shrink-0 ${card.tone}`} />
             </div>
             <p className="mt-3 font-display text-2xl font-bold tracking-tight text-content">
               {card.value}
             </p>
-            <p className="mt-0.5 text-[10px] text-muted">{card.hint}</p>
-          </div>
+            <p className="mt-0.5 text-[10px] text-accent-green">{card.hint}</p>
+          </Link>
         ))}
       </div>
 
@@ -218,14 +230,24 @@ export function DashboardPage() {
         </div>
       </div>
 
-      <div>
-        <div className="mb-3 flex items-center justify-between">
+      <div id="empresas" className="scroll-mt-24">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-display text-base font-semibold text-content">
             Jerarquía de empresas
           </h2>
           <span className="text-[11px] text-muted">Empresa › Área › Trabajador</span>
         </div>
-        <CompanyTree />
+        <div className="relative mb-4">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+          <input
+            value={companySearch}
+            onChange={(event) => setCompanySearch(event.target.value)}
+            placeholder="Buscar empresa… (sin importar mayúsculas, minúsculas ni espacios)"
+            className="field pl-9"
+            aria-label="Buscar empresa"
+          />
+        </div>
+        <CompanyTree companies={visibleCompanies} />
       </div>
     </div>
   )

@@ -10,16 +10,31 @@ import {
 
 const env = import.meta.env
 
+// Valores reales leídos de android/app/google-services.json (proyecto mi-camello-d30c0).
+// Son la configuración por defecto: la app NUNCA cae en modo demo/bloqueado por falta
+// de .env, ni en GitHub Actions ni en el APK. Las variables VITE_* solo sobrescriben.
+export const GOOGLE_SERVICES_DEFAULTS = {
+  projectId: 'mi-camello-d30c0',
+  apiKey: 'AIzaSyDpSSXMVZdle3wowfe5_4EDYDHON16ZjCA',
+  // mobilesdk_app_id de com.micamello.oasis en google-services.json
+  appId: '1:611357947586:android:84a283089ab9cceeb4ed5b',
+  storageBucket: 'mi-camello-d30c0.firebasestorage.app',
+  messagingSenderId: '611357947586',
+  // Web OAuth client (client_type 3) del mismo google-services.json
+  webClientId: '611357947586-1nspc5fg8rgc97ndcpi3v0bro1hn9b95.apps.googleusercontent.com',
+} as const
+
 export const firebaseConfig = {
-  apiKey: env.VITE_FIREBASE_API_KEY || 'AIzaSyOASIS-DEMO-REPLACE-WITH-YOUR-KEY',
+  apiKey: env.VITE_FIREBASE_API_KEY || GOOGLE_SERVICES_DEFAULTS.apiKey,
   authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'mi-camello-d30c0.firebaseapp.com',
-  projectId: env.VITE_FIREBASE_PROJECT_ID || 'mi-camello-d30c0',
-  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'mi-camello-d30c0.appspot.com',
-  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '000000000000',
-  appId: env.VITE_FIREBASE_APP_ID || '1:000000000000:web:oasis-de-mi-camello',
+  projectId: env.VITE_FIREBASE_PROJECT_ID || GOOGLE_SERVICES_DEFAULTS.projectId,
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || GOOGLE_SERVICES_DEFAULTS.storageBucket,
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || GOOGLE_SERVICES_DEFAULTS.messagingSenderId,
+  appId: env.VITE_FIREBASE_APP_ID || GOOGLE_SERVICES_DEFAULTS.appId,
 }
 
-export const firebaseConfigured = Boolean(env.VITE_FIREBASE_API_KEY)
+// Siempre configurado: los defaults reales de google-services.json están en código.
+export const firebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId)
 export const googleMapsApiKey = (env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) ?? ''
 
 export const firebaseProjectId = firebaseConfig.projectId

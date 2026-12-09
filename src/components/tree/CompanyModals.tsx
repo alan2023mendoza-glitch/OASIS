@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
+  FileText,
   Layers,
   Receipt,
+  Upload,
   UserPlus,
   UserX,
 } from 'lucide-react'
@@ -23,7 +25,10 @@ import {
   terminateMember,
 } from '../../lib/services'
 import { buildTerminationMessage } from '../../lib/messages'
-import { formatMoney, formatMinutes } from '../../lib/utils'
+import { parseCVFile } from '../../lib/cv'
+import { downloadCertificate, printCertificate } from '../../lib/certificate'
+import { openWhatsApp } from '../../lib/whatsapp'
+import { formatMoney, formatMinutes , isTerminatedStatus} from '../../lib/utils'
 import type {
   Area,
   Company,
@@ -132,12 +137,17 @@ export function AddMemberModal({
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
+  const [cedula, setCedula] = useState('')
+  const [cargo, setCargo] = useState('')
+  const [hourlyRate, setHourlyRate] = useState('')
+  const [cvFileName, setCvFileName] = useState('')
+  const [cvNote, setCvNote] = useState('')
   const [gender, setGender] = useState<MemberGender>('neutro')
   const [areaId, setAreaId] = useState(defaultAreaId ?? '')
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const workerCount = bundle.members.filter((member) => member.status !== 'terminated_auto').length
+  const workerCount = bundle.members.filter((member) => !isTerminatedStatus(member.status)).length
   const matches = useMemo(() => pendingForEmail(email), [email, pendingForEmail])
 
   useEffect(() => {
@@ -145,11 +155,39 @@ export function AddMemberModal({
       setName('')
       setEmail('')
       setPhone('')
+      setCedula('')
+      setCargo('')
+      setHourlyRate('')
+      setCvFileName('')
+      setCvNote('')
       setGender('neutro')
       setAreaId(defaultAreaId ?? areas[0]?.id ?? '')
       setNotes('')
     }
   }, [open, defaultAreaId, areas])
+
+  const handleCV = async (file: File | undefined) => {
+    if (!file) return
+    setCvFileName(file.name)
+    try {
+      const parsed = await parseCVFile(file)
+      let filled = 0
+      if (parsed.name) { setName(parsed.name); filled += 1 }
+      if (parsed.email) { setEmail(parsed.email); filled += 1 }
+      if (parsed.phone) { setPhone(parsed.phone); filled += 1 }
+      if (parsed.cedula) { setCedula(parsed.cedula); filled += 1 }
+      if (parsed.cargo) { setCargo(parsed.cargo); filled += 1 }
+      if (parsed.gender) { setGender(parsed.gender); filled += 1 }
+      setCvNote(
+        filled > 0
+          ? `CV detectado: se autocompletaron ${filled} dato(s). Revisa y confirma antes de guardar.`
+          : 'No se detectó texto legible en el archivo (foto escaneada): completa la ficha manualmente.',
+      )
+    } catch (error) {
+      setCvNote('No se pudo leer el archivo; completa la ficha manualmente.')
+      void error
+    }
+  }
 
   const submit = async () => {
     if (!name.trim() || !email.trim() || !areaId) {
@@ -162,6 +200,10 @@ export function AddMemberModal({
         name,
         email,
         phone,
+        cedula,
+        cargo,
+        hourlyRate: hourlyRate ? Number(hourlyRate) : undefined,
+        cvFileName: cvFileName || undefined,
         gender,
         areaId,
         notes,
@@ -211,6 +253,23 @@ export function AddMemberModal({
           </div>
         ) : (
           <>
+            <label className="block cursor-pointer rounded-2xl border border-dashed border-accent-green/40 bg-accent-green/5 px-4 py-4 text-center transition hover:border-accent-green/70">
+              <Upload className="mx-auto h-5 w-5 text-accent-green" />
+              <span className="mt-1 block text-xs font-semibold text-content">Subir CV — foto, PDF o Word (.doc/.docx)</span>
+              <span className="mt-0.5 block text-[11px] text-muted">
+                {cvFileName ? `Archivo: ${cvFileName}` : 'Autocompleta nombre, cédula, correo, teléfono, cargo y género'}
+              </span>
+              <input
+                type="file"
+                accept=".pdf,.doc,.docx,image/*,.txt"
+                className="hidden"
+                onChange={(event) => void handleCV(event.target.files?.[0])}
+              />
+            </label>
+            {cvNote && (
+              <p className="rounded-xl border border-line bg-surface2 px-3.5 py-3 text-[11px] leading-relaxed text-muted">{cvNote}</p>
+            )}
+
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Nombre completo" htmlFor="member-name">
                 <Input
@@ -274,6 +333,18 @@ export function AddMemberModal({
                   <option value="masculino">Masculino</option>
                   <option value="neutro">Neutro / no especifica</option>
                 </Select>
+              </Field>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Cédula" hint="del CV" htmlFor="member-cedula">
+                <Input id="member-cedula" value={cedula} onChange={(event) => setCedula(event.target.value)} placeholder="1712345678" />
+              </Field>
+              <Field label="Cargo" hint="del CV" htmlFor="member-cargo">
+                <Input id="member-cargo" value={cargo} onChange={(event) => setCargo(event.target.value)} placeholder="Ej. Bodeguero" />
+              </Field>
+              <Field label="Valor/hora (USD)" hint="opcional" htmlFor="member-rate">
+                <Input id="member-rate" type="number" min={0} step="0.25" value={hourlyRate} onChange={(event) => setHourlyRate(event.target.value)} placeholder="Empresa" />
               </Field>
             </div>
 
@@ -523,9 +594,11 @@ export function AbsenceModal({
     try {
       const result = await recordAbsence(company, member, areaName, settings)
       if (result.terminated) {
+        if (!printCertificate(result.member ?? member, company, areaName, { endAt: Date.now() })) downloadCertificate(result.member ?? member, company, areaName, { endAt: Date.now() })
+        if (member.phone && result.message) openWhatsApp(member.phone, result.message)
         toast.error(
           'Baja automática ejecutada',
-          `Se superó el límite de ${limit} faltas. El cierre de ciclo se redactó con suavidad psicológica.`,
+          `Se superó el límite de ${limit} faltas. Certificado Laboral generado y cierre de ciclo enviado por WhatsApp.`,
         )
       } else {
         toast.success('Falta registrada', `${nextCount} de ${limit} inasistencias permitidas.`)
@@ -577,7 +650,7 @@ export function AbsenceModal({
         {willTerminate && (
           <div className="rounded-xl border border-accent-red/30 bg-accent-red/5 px-3.5 py-3 text-xs leading-relaxed text-accent-red">
             <span className="font-semibold">Atención:</span> esta falta supera el límite. El sistema
-            cambiará el estado a <span className="font-mono">terminated_auto</span>, lo desvinculará
+            cambiará el estado a <span className="font-mono">terminated</span>, lo desvinculará
             del área y generará el mensaje de cierre de ciclo según su género registrado.
           </div>
         )}
@@ -621,8 +694,13 @@ export function TerminateModal({
     if (!member) return
     setBusy(true)
     try {
-      await terminateMember(company, member, areaName)
-      toast.success('Baja manual registrada', 'Se generó un mensaje de cierre de ciclo respetuoso.')
+      const result = await terminateMember(company, member, areaName, 'manual')
+      // Certificado Laboral automático + aviso empático por WhatsApp según género.
+      if (!printCertificate(result.member ?? member, company, areaName, { endAt: Date.now() })) downloadCertificate(result.member ?? member, company, areaName, { endAt: Date.now() })
+      if (member.phone && result.message) {
+        openWhatsApp(member.phone, result.message)
+      }
+      toast.success('Contrato finalizado', 'Estado terminated. Certificado Laboral generado y aviso enviado por WhatsApp.')
       onClose()
     } catch (error) {
       toast.error('No se pudo dar de baja', error instanceof Error ? error.message : undefined)
@@ -635,8 +713,8 @@ export function TerminateModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Dar de baja al trabajador"
-      description="El vínculo con el área se archivará y se generará un mensaje de cierre de ciclo redactado con suavidad psicológica según el género registrado."
+      title="Despedir / Finalizar contrato"
+      description="Se desvincula al trabajador de Mi Camello (estado terminated), se genera automáticamente su Certificado Laboral y se envía el mensaje empático según su género."
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -644,7 +722,7 @@ export function TerminateModal({
           </Button>
           <Button variant="danger" onClick={submit} loading={busy} disabled={!confirm}>
             <UserX className="h-4 w-4" />
-            Confirmar baja
+            Despedir y generar certificado
           </Button>
         </>
       }

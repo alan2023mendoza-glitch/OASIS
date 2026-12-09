@@ -65,6 +65,51 @@ export function normalizeEmail(email: string | null | undefined): string {
   return (email ?? '').trim().toLowerCase()
 }
 
+/** Quita diacríticos y baja a minúsculas para búsquedas sin importar acentos/mayúsculas. */
+export function foldText(value: string | null | undefined): string {
+  return (value ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Campo nameLowercase de Firestore: minúsculas, sin espacios extra al inicio/final/dobles. */
+export function nameLowercaseOf(name: string): string {
+  return (name ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+/** Búsqueda de empresas case-insensitive (y sin acentos): parcial por palabras. */
+export function companyMatchesSearch(
+  company: { name: string; nameLowercase?: string },
+  term: string,
+): boolean {
+  const query = foldText(term)
+  if (!query) return true
+  const haystacks = [foldText(company.name), foldText(company.nameLowercase ?? nameLowercaseOf(company.name))]
+  return haystacks.some((haystack) => haystack.includes(query))
+}
+
+export type AlphabetRange = 'all' | 'A-D' | 'E-H' | 'I-M' | 'N-R' | 'S-Z'
+export const ALPHABET_RANGES: AlphabetRange[] = ['all', 'A-D', 'E-H', 'I-M', 'N-R', 'S-Z']
+export const ALPHABET_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
+
+export function matchesAlphabet(name: string | null | undefined, filter: string): boolean {
+  if (!filter || filter === 'all' || filter === 'Todas') return true
+  const initial = foldText(name).charAt(0).toUpperCase()
+  if (!initial) return true
+  if (filter.length === 1) return initial === filter.toUpperCase()
+  const range = filter.toUpperCase()
+  const start = range.charAt(0)
+  const end = range.charAt(2)
+  return initial >= start && initial <= end
+}
+
+export function isTerminatedStatus(status: string | null | undefined): boolean {
+  return status === 'terminated' || status === 'terminated_auto'
+}
+
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }

@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock3,
+  FileText,
   MessageCircle,
   Plus,
   Receipt,
@@ -15,9 +16,10 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { useToast } from '../../context/ToastContext'
 import { openWhatsApp } from '../../lib/whatsapp'
-import { renderTemplate } from '../../lib/templates'
+import { dismissalTemplateKey, renderTemplate } from '../../lib/templates'
+import { printCertificate } from '../../lib/certificate'
 import { activeDeductionsFor, memberMetrics } from '../../lib/metrics'
-import { formatMoney, formatMinutes } from '../../lib/utils'
+import { formatMoney, formatMinutes , isTerminatedStatus} from '../../lib/utils'
 import type {
   AttendanceRecord,
   Company,
@@ -152,8 +154,9 @@ export function MemberDetails({
       key: 'absence-limit',
       tone: 'red',
       title: 'Límite de faltas alcanzado',
-      description: `${member.absenceCount} de ${limit} inasistencias permitidas. Aviso formal suavizado.`,
-      action: () => sendTemplate('absence_limit', { dias: member.absenceCount }),
+      description: `${member.absenceCount} de ${limit} inasistencias permitidas. Aviso formal suavizado por género.`,
+      action: () =>
+        sendTemplate(templates.some((item) => item.key === dismissalTemplateKey(member.gender)) ? dismissalTemplateKey(member.gender) : 'absence_limit', { dias: member.absenceCount }),
       actionLabel: 'Enviar aviso',
     })
   }
@@ -199,7 +202,7 @@ export function MemberDetails({
 
   return (
     <div className="space-y-4 border-t border-line bg-canvas px-4 py-4 sm:px-5">
-      {member.status === 'terminated_auto' && member.termination && (
+      {isTerminatedStatus(member.status) && member.termination && (
         <div className="rounded-2xl border border-accent-red/25 bg-accent-red/5 p-4">
           <div className="flex items-start gap-3">
             <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-red/10 text-accent-red">
@@ -207,7 +210,7 @@ export function MemberDetails({
             </span>
             <div className="min-w-0">
               <p className="text-sm font-semibold text-content">
-                Baja automática por límite de faltas
+                Contrato finalizado por límite de faltas
               </p>
               <p className="mt-1 text-xs leading-relaxed text-muted">
                 Área anterior: {areaName || '—'} · Variante {member.termination.variantId} · Género{' '}
@@ -216,19 +219,16 @@ export function MemberDetails({
               <p className="mt-3 rounded-xl border border-line bg-surface px-3.5 py-3 text-xs leading-relaxed text-content">
                 {member.termination.message}
               </p>
-              {member.phone && (
-                <Button
-                  size="sm"
-                  variant="danger"
-                  className="mt-3"
-                  onClick={() =>
-                    openWhatsApp(member.phone, member.termination?.message ?? '')
-                  }
-                >
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button size="sm" variant="danger" onClick={() => member.phone && openWhatsApp(member.phone, member.termination?.message ?? '')}>
                   <MessageCircle className="h-3.5 w-3.5" />
                   Enviar cierre de ciclo por WhatsApp
                 </Button>
-              )}
+                <Button size="sm" variant="secondary" onClick={() => void printCertificate(member, company, areaName)}>
+                  <FileText className="h-3.5 w-3.5" />
+                  Descargar Certificado Laboral
+                </Button>
+              </div>
             </div>
           </div>
         </div>
@@ -310,7 +310,7 @@ export function MemberDetails({
               <ShieldAlert className="h-4 w-4 text-accent-amber" />
               <p className="text-sm font-semibold text-content">Alertas y WhatsApp</p>
             </div>
-            <Badge tone={member.status === 'terminated_auto' ? 'red' : 'green'} dot>
+            <Badge tone={isTerminatedStatus(member.status) ? 'red' : 'green'} dot>
               {member.absenceCount}/{limit} faltas
             </Badge>
           </div>
@@ -366,9 +366,13 @@ export function MemberDetails({
           <AlertTriangle className="h-3.5 w-3.5" />
           Registrar falta
         </Button>
+        <Button size="sm" variant="secondary" onClick={() => void printCertificate(member, company, areaName, { effectiveMinutes: metrics.weekEffective })}>
+          <FileText className="h-3.5 w-3.5" />
+          Certificado Laboral
+        </Button>
         <Button size="sm" variant="danger" onClick={() => onTerminate(member)}>
           <UserX className="h-3.5 w-3.5" />
-          Dar de baja
+          Despedir / Finalizar contrato
         </Button>
         <Link
           to={`/companies/${company.id}/attendance`}

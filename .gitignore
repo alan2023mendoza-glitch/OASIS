@@ -2,7 +2,8 @@ node_modules
 dist
 dist-ssr
 *.local
-.env
+# .env contiene solo claves cliente públicas de Firebase (ya están en
+# google-services.json y en src/lib/firebase.ts), por eso se versiona.
 .env.*
 !.env.example
 .vscode/*

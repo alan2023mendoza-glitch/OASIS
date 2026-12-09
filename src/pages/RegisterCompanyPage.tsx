@@ -78,8 +78,8 @@ export function RegisterCompanyPage() {
         timezone,
       })
       toast.success(
-        'Empresa registrada en stand-by',
-        'Los datos quedaron guardados. Verifica la empresa para emitir códigos activos.',
+        'Empresa registrada y activa',
+        'Visible de inmediato en el buscador de Mi Camello. Ya puedes crear áreas y emitir códigos.',
       )
       navigate(`/companies/${company.id}`)
     } catch (error) {
@@ -108,8 +108,8 @@ export function RegisterCompanyPage() {
             trabajadores se determinan automáticamente por el dominio del correo.
           </p>
         </div>
-        <Badge tone="amber" dot>
-          Alta en verificación · stand-by
+        <Badge tone="green" dot>
+          Alta activa · visible en Mi Camello
         </Badge>
       </div>
 
@@ -202,9 +202,8 @@ export function RegisterCompanyPage() {
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
             <p className="max-w-md text-[11px] leading-relaxed text-muted">
-              Al guardar, la empresa queda en <span className="font-semibold text-accent-amber">stand-by</span>{' '}
-              hasta que el sistema valide su creación formal. No se emiten códigos activos mientras
-              tanto.
+              Al guardar, la empresa queda <span className="font-semibold text-accent-green">activa</span> y
+              visible en el buscador de Mi Camello (búsqueda sin importar mayúsculas).
             </p>
             <div className="flex items-center gap-2">
               <Link to="/">
@@ -239,9 +238,9 @@ export function RegisterCompanyPage() {
                 <p className="text-[10px] text-muted">trabajadores</p>
               </div>
               <div className="rounded-xl border border-line bg-surface2 p-3">
-                <Clock4 className="h-4 w-4 text-accent-amber" />
-                <p className="mt-2 font-display text-xl font-semibold text-content">Stand-by</p>
-                <p className="text-[10px] text-muted">hasta verificación</p>
+                <Clock4 className="h-4 w-4 text-accent-green" />
+                <p className="mt-2 font-display text-xl font-semibold text-content">Activa</p>
+                <p className="text-[10px] text-muted">visible en Mi Camello</p>
               </div>
             </div>
             <div className="mt-3 space-y-1.5 text-[11px] text-muted">
@@ -251,7 +250,7 @@ export function RegisterCompanyPage() {
               </p>
               <p className="flex items-center gap-2">
                 <CheckCircle2 className="h-3.5 w-3.5 text-accent-green" />
-                Sin emisión de códigos en stand-by
+                Códigos activos desde el registro
               </p>
               <p className="flex items-center gap-2">
                 <CheckCircle2 className="h-3.5 w-3.5 text-accent-green" />

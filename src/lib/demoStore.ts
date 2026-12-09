@@ -1,5 +1,5 @@
 import { format, subDays } from 'date-fns'
-import { todayKey, weekStartKey } from './utils'
+import { nameLowercaseOf, todayKey, weekStartKey } from './utils'
 import { buildTerminationMessage } from './messages'
 import { defaultTemplateDocs } from './templates'
 import type {
@@ -15,7 +15,7 @@ import type {
 
 export const DEMO_OWNER_UID = 'demo-owner-001'
 export const DEMO_SESSION_KEY = 'oasis-demo-session'
-const STORAGE_KEY = 'oasis-demo-db-v1'
+const STORAGE_KEY = 'oasis-demo-db-v2'
 
 type CollectionName =
   | 'companies'
@@ -25,6 +25,7 @@ type CollectionName =
   | 'attendance'
   | 'deductions'
   | 'templates'
+  | 'payments'
   | 'code_requests'
   | 'users'
 
@@ -39,6 +40,7 @@ const EMPTY: DemoDb = {
   attendance: [],
   deductions: [],
   templates: [],
+  payments: [],
   code_requests: [],
   users: [],
 }
@@ -210,6 +212,7 @@ function buildSeed(): void {
     id: 'demo_company_cafe',
     ownerUid: DEMO_OWNER_UID,
     name: 'Café del Valle',
+    nameLowercase: nameLowercaseOf('Café del Valle'),
     contactEmail: 'gerencia@cafedelvalle.com',
     phone: '+593 99 812 3344',
     planTier: 'corporate',
@@ -228,6 +231,7 @@ function buildSeed(): void {
     id: 'demo_company_andina',
     ownerUid: DEMO_OWNER_UID,
     name: 'Constructora Andina',
+    nameLowercase: nameLowercaseOf('Constructora Andina'),
     contactEmail: 'proyectos.andina@gmail.com',
     phone: '+593 98 441 0099',
     planTier: 'personal',
@@ -270,6 +274,9 @@ function buildSeed(): void {
       name: 'María Fernanda López',
       email: 'maria.lopez@cafedelvalle.com',
       phone: '+593 98 330 1122',
+      cedula: '1712345678',
+      cargo: 'Vendedora senior',
+      hourlyRate: 6,
       gender: 'femenino',
       status: 'active',
       code: 'OAS7K2M9',
@@ -357,7 +364,7 @@ function buildSeed(): void {
       email: 'diego.ramirez@cafedelvalle.com',
       phone: '+593 99 880 5544',
       gender: 'masculino',
-      status: 'terminated_auto',
+      status: 'terminated',
       code: 'OAS0X7C3',
       codeStatus: 'used',
       codeGeneratedAt: now - 1000 * 60 * 60 * 24 * 80,
@@ -426,6 +433,7 @@ function buildSeed(): void {
     absenceLimit: 3,
     whatsappEnabled: true,
     autoTermination: true,
+    hourlyRate: 5,
     updatedAt: now,
   }
 
@@ -446,6 +454,7 @@ function buildSeed(): void {
     absenceLimit: 3,
     whatsappEnabled: true,
     autoTermination: true,
+    hourlyRate: 4.5,
     updatedAt: now,
   }
 

@@ -1,26 +1,34 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { GeoGate } from './GeoGate'
-import { useEffect } from 'react'
+import { cn } from '../../lib/utils'
 
 export function AppShell() {
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1024)
   const location = useLocation()
+  const previousPathRef = useRef(location.pathname)
+  const goingBackRef = useRef(false)
 
   useEffect(() => {
-    setMenuOpen(false)
+    // El menú móvil se cierra al navegar; en escritorio se conserva el estado del ☰.
+    if (window.innerWidth < 1024) setMenuOpen(false)
+    const previous = previousPathRef.current
+    goingBackRef.current = previous.length > location.pathname.length
+    previousPathRef.current = location.pathname
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }, [location.pathname])
 
   return (
     <div className="min-h-screen bg-canvas">
       <Sidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
-      <div className="lg:pl-[286px]">
-        <Topbar onOpenMenu={() => setMenuOpen(true)} />
+      <div className={cn('transition-[padding] duration-300', menuOpen ? 'lg:pl-[286px]' : 'lg:pl-0')}>
+        <Topbar onOpenMenu={() => setMenuOpen((value) => !value)} />
         <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-          <Outlet />
+          <div key={location.pathname} className={goingBackRef.current ? 'page-enter-back' : 'page-enter'}>
+            <Outlet />
+          </div>
         </main>
       </div>
       <GeoGate />

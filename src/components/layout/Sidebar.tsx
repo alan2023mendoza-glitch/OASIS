@@ -1,17 +1,19 @@
+import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import {
-  Building2,
   ChevronRight,
   Inbox,
   LayoutDashboard,
   Plus,
-  Radio,
+  Search,
   ShieldCheck,
   X,
 } from 'lucide-react'
 import { BrandMark } from '../BrandMark'
 import { useData } from '../../context/DataContext'
-import { cn, initials } from '../../lib/utils'
+import { cn, companyMatchesSearch, initials, isTerminatedStatus } from '../../lib/utils'
+import { useLanguage } from '../../context/LanguageContext'
+import { firebaseConfigured } from '../../lib/firebase'
 import { CompanyStatusBadge } from '../ui/Badge'
 
 const NAV = [
@@ -28,13 +30,20 @@ export function Sidebar({
   onClose: () => void
 }) {
   const { companies, pendingRequests, bundles } = useData()
+  const { t } = useLanguage()
+  const [companySearch, setCompanySearch] = useState('')
   const pendingCount = pendingRequests.filter((request) => request.status === 'pending_area_match').length
+  const visibleCompanies = companies.filter((company) => companyMatchesSearch(company, companySearch))
+  const NAV_ITEMS = NAV.map((item) => ({
+    ...item,
+    label: item.to === '/' ? t('panel') : item.to === '/companies/new' ? t('registerCompany') : t('codeRequests'),
+  }))
 
   return (
     <>
       <div
         className={cn(
-          'fixed inset-0 z-40 bg-black/60 backdrop-blur-sm transition-opacity lg:hidden',
+          'fixed inset-0 z-40 bg-black/60 backdrop-blur-sm transition-opacity',
           open ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
         onClick={onClose}
@@ -42,7 +51,7 @@ export function Sidebar({
       />
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-[286px] flex-col border-r border-line bg-surface transition-transform duration-200 lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-50 flex w-[286px] flex-col border-r border-line bg-surface shadow-panel transition-transform duration-300',
           open ? 'translate-x-0' : '-translate-x-full',
         )}
       >
@@ -51,7 +60,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-line bg-surface2 p-2 text-muted lg:hidden"
+            className="rounded-lg border border-line bg-surface2 p-2 text-muted"
             aria-label="Cerrar menú"
           >
             <X className="h-4 w-4" />
@@ -59,7 +68,7 @@ export function Sidebar({
         </div>
 
         <nav className="space-y-1 px-3 py-4">
-          {NAV.map((item) => (
+          {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -103,19 +112,33 @@ export function Sidebar({
         </nav>
 
         <div className="flex items-center justify-between px-5 pb-2 pt-2">
-          <p className="label">Mis empresas</p>
+          <p className="label">{t('myCompanies')}</p>
           <span className="text-[10px] font-semibold text-muted">{companies.length}</span>
+        </div>
+        <div className="px-3 pb-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+            <input
+              value={companySearch}
+              onChange={(event) => setCompanySearch(event.target.value)}
+              placeholder="Buscar empresa… (sin importar mayúsculas)"
+              className="field py-2 pl-9 text-xs"
+              aria-label="Buscar empresa"
+            />
+          </div>
         </div>
 
         <div className="hide-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-4">
-          {companies.length === 0 && (
+          {visibleCompanies.length === 0 && (
             <p className="rounded-xl border border-dashed border-line px-3 py-4 text-xs leading-relaxed text-muted">
-              Aún no tienes empresas registradas. Crea la primera para comenzar.
+              {companies.length === 0
+                ? 'Aún no tienes empresas registradas. Crea la primera para comenzar.'
+                : 'Sin empresas que coincidan con la búsqueda.'}
             </p>
           )}
-          {companies.map((company) => {
+          {visibleCompanies.map((company) => {
             const bundle = bundles[company.id]
-            const memberCount = bundle?.members.filter((member) => member.status !== 'terminated_auto').length ?? 0
+            const memberCount = bundle?.members.filter((member) => !isTerminatedStatus(member.status)).length ?? 0
             return (
               <NavLink
                 key={company.id}
@@ -157,29 +180,19 @@ export function Sidebar({
         </div>
 
         <div className="border-t border-line px-4 py-4">
-          <div className="rounded-xl border border-line bg-surface2 p-3">
-            <div className="flex items-center gap-2">
-              <span className="relative flex h-2 w-2">
+          <div className="space-y-2.5 rounded-xl border border-line bg-surface2 p-3">
+            <p className="flex items-start gap-2 text-[11px] font-semibold leading-snug text-content">
+              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-green" />
+              {t('connectedEncrypted')}
+              <span className={cn('ml-auto h-2 w-2 shrink-0 rounded-full', firebaseConfigured ? 'bg-accent-green' : 'bg-accent-amber')} />
+            </p>
+            <p className="flex items-start gap-2 text-[11px] leading-snug text-muted">
+              <span className="relative mt-0.5 flex h-2 w-2 shrink-0">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent-green opacity-60" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-accent-green" />
               </span>
-              <p className="text-[11px] font-semibold text-content">Sincronización en vivo</p>
-            </div>
-            <p className="mt-1 text-[10px] leading-relaxed text-muted">
-              Firebase <span className="font-mono">mi-camello-d30c0</span> · persistencia offline
+              {t('realtimeSync')}
             </p>
-            <div className="mt-2 flex items-center gap-2 text-[10px] text-muted">
-              <Radio className="h-3 w-3 text-accent-green" />
-              <span>Mi Camello conectado</span>
-            </div>
-            <div className="mt-1 flex items-center gap-2 text-[10px] text-muted">
-              <ShieldCheck className="h-3 w-3 text-accent-amber" />
-              <span>Datos cifrados en tránsito</span>
-            </div>
-          </div>
-          <div className="mt-3 flex items-center gap-2 px-1 text-[10px] text-muted">
-            <Building2 className="h-3 w-3" />
-            Oasis de Mi Camello · v1.0
           </div>
         </div>
       </aside>

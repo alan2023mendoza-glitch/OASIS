@@ -27,6 +27,7 @@ import type {
   CompanySettings,
   Deduction,
   Member,
+  PayrollRecord,
   WhatsAppTemplate,
 } from '../lib/types'
 
@@ -46,6 +47,7 @@ const EMPTY_BUNDLE: CompanyBundle = {
   attendance: [],
   deductions: [],
   templates: [],
+  payments: [],
 }
 
 const DataContext = createContext<DataContextValue | null>(null)
@@ -130,6 +132,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         ),
         watchCompanySub<WhatsAppTemplate>(id, 'templates', (items) =>
           patchBundle(id, { templates: [...items].sort((a, b) => a.order - b.order) }),
+        ),
+        watchCompanySub<PayrollRecord>(id, 'payments', (items) =>
+          patchBundle(id, { payments: items }),
         ),
       )
     })

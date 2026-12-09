@@ -1,9 +1,11 @@
 import { Capacitor } from '@capacitor/core'
 import { GoogleAuth, type User } from '@codetrix-studio/capacitor-google-auth'
+import { GOOGLE_SERVICES_DEFAULTS } from './firebase'
 
 const envClientId = (import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID as string | undefined)?.trim()
 
-export const googleWebClientId = envClientId ?? ''
+// Web Client ID real de google-services.json (client_type 3) como valor por defecto.
+export const googleWebClientId = envClientId || GOOGLE_SERVICES_DEFAULTS.webClientId
 export const isNativeGoogleAuth = Capacitor.isNativePlatform()
 
 let initialized = false

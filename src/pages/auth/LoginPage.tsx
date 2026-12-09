@@ -13,6 +13,7 @@ import {
   Wallet,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
+import { useLanguage } from '../../context/LanguageContext'
 import { Button } from '../../components/ui/Button'
 import { BrandMark } from '../../components/BrandMark'
 
@@ -41,6 +42,7 @@ const FEATURES = [
 
 export function LoginPage() {
   const { user, signInWithGoogle, enterDemo, firebaseConfigured, loading } = useAuth()
+  const { lang, toggleLang, t } = useLanguage()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -97,9 +99,14 @@ export function LoginPage() {
         <section className="flex flex-col justify-center">
           <div className="flex items-center justify-between">
             <BrandMark size={56} withWordmark />
-            <span className="hidden items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-[11px] font-semibold text-muted sm:flex">
-              <ShieldCheck className="h-3.5 w-3.5 text-accent-green" />
-              Panel empresarial
+            <span className="flex items-center gap-2">
+              <button type="button" onClick={toggleLang} className="rounded-full border border-line bg-surface px-3 py-1.5 text-[11px] font-bold text-muted transition hover:text-content" aria-label="ES / EN">
+                {lang === 'es' ? 'ES | EN' : 'EN | ES'}
+              </button>
+              <span className="hidden items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-[11px] font-semibold text-muted sm:flex">
+                <ShieldCheck className="h-3.5 w-3.5 text-accent-green" />
+                Panel empresarial
+              </span>
             </span>
           </div>
 
@@ -171,15 +178,14 @@ export function LoginPage() {
                   disabled={!firebaseConfigured}
                 >
                   <Chrome className="h-4 w-4" />
-                  Continuar con Google
+                  {t('signInGoogle')}
                 </Button>
 
                 {!firebaseConfigured && (
                   <div className="rounded-xl border border-accent-amber/25 bg-accent-amber/5 px-3.5 py-3 text-xs leading-relaxed text-muted">
                     <span className="font-semibold text-accent-amber">Firebase pendiente de configuración.</span>{' '}
-                    Agrega las claves de <span className="font-mono">mi-camello-d30c0</span> en tu
-                    archivo <span className="font-mono">.env</span> para habilitar Google Auth. Mientras
-                    tanto puedes explorar toda la experiencia en modo demostración.
+                    La app incluye los valores reales de <span className="font-mono">google-services.json</span> por
+                    defecto; si ves este aviso, revisa tu conexión e inténtalo de nuevo.
                   </div>
                 )}
 

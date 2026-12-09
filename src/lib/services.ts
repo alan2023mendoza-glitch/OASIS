@@ -21,7 +21,7 @@ import {
 import { resolvePlan } from './plans'
 import { buildTerminationMessage } from './messages'
 import { defaultTemplateDocs } from './templates'
-import { clamp, normalizeEmail, todayKey, uid } from './utils'
+import { clamp, isTerminatedStatus, nameLowercaseOf, normalizeEmail, todayKey, uid } from './utils'
 import type {
   Area,
   AttendanceRecord,
@@ -33,6 +33,7 @@ import type {
   Member,
   MemberGender,
   MemberStatus,
+  PayrollRecord,
   PlanTier,
   TerminationResult,
   WhatsAppTemplate,
@@ -79,6 +80,10 @@ export interface CreateMemberInput {
   name: string
   email: string
   phone?: string
+  cedula?: string
+  cargo?: string
+  hourlyRate?: number
+  cvFileName?: string
   gender: MemberGender
   areaId: string
   notes?: string
@@ -129,6 +134,7 @@ export function defaultCompanySettings(company: Company): CompanySettings {
     absenceLimit: 3,
     whatsappEnabled: true,
     autoTermination: true,
+    hourlyRate: 5,
     updatedAt: nowValue(),
   }
 }
@@ -188,26 +194,29 @@ export async function createCompany(
   const plan = resolvePlan(input.contactEmail)
   const id = uid('company')
   const timestamp = nowValue()
+  const companyName = input.name.trim()
   const company: Company = {
     id,
     ownerUid,
-    name: input.name.trim(),
+    name: companyName,
+    nameLowercase: nameLowercaseOf(companyName),
     contactEmail: normalizeEmail(input.contactEmail),
     phone: input.phone?.trim(),
     planTier: plan.tier,
     workerLimit: plan.workerLimit,
-    status: 'standby',
+    // Activa desde el registro: visible de inmediato en el buscador de Mi Camello.
+    status: 'active',
     address: input.address.trim(),
     lat: input.lat,
     lng: input.lng,
     timezone: input.timezone,
     createdAt: timestamp,
     updatedAt: timestamp,
-    activatedAt: null,
+    activatedAt: timestamp,
     verification: {
-      status: 'pending',
-      note: 'En verificación del sistema. Los códigos permanecen retenidos hasta la activación.',
-      checkedAt: null,
+      status: 'verified',
+      note: `Empresa activa según ${plan.label}. Visible en el buscador de Mi Camello.`,
+      checkedAt: timestamp,
     },
   }
 
@@ -235,6 +244,7 @@ export async function verifyCompany(company: Company): Promise<{ codesIssued: nu
   const timestamp = nowValue()
   const active: Company = {
     ...company,
+    nameLowercase: nameLowercaseOf(company.name),
     status: 'active',
     activatedAt: timestamp,
     updatedAt: timestamp,
@@ -249,6 +259,7 @@ export async function verifyCompany(company: Company): Promise<{ codesIssued: nu
     demoPatch('companies', company.id, active)
   } else {
     await updateDoc(doc(db, 'companies', company.id), {
+      nameLowercase: nameLowercaseOf(company.name),
       status: 'active',
       activatedAt: timestamp,
       updatedAt: timestamp,
@@ -259,7 +270,7 @@ export async function verifyCompany(company: Company): Promise<{ codesIssued: nu
   const members = await listMembers(company.id)
   let codesIssued = 0
   for (const member of members) {
-    if (member.status === 'terminated_auto') continue
+    if (isTerminatedStatus(member.status)) continue
     if (!member.code || member.codeStatus === 'held') {
       await issueCodeForMember(active, member)
       codesIssued += 1
@@ -301,11 +312,45 @@ export async function updateCompany(
   companyId: string,
   patch: Partial<Company>,
 ): Promise<void> {
+  const payload: Partial<Company> = { ...patch }
+  if (patch.name !== undefined) payload.nameLowercase = nameLowercaseOf(patch.name)
   if (isDemoSession()) {
-    demoPatch('companies', companyId, patch)
+    demoPatch('companies', companyId, payload)
     return
   }
-  await updateDoc(doc(db, 'companies', companyId), { ...patch, updatedAt: nowValue() })
+  await updateDoc(doc(db, 'companies', companyId), { ...payload, updatedAt: nowValue() })
+}
+
+const COMPANY_SUBCOLLECTIONS = ['areas', 'members', 'attendance', 'deductions', 'templates', 'settings', 'payments', 'geo_events'] as const
+
+/** Elimina la empresa, todas sus subcolecciones y desvincula a sus miembros de Mi Camello. */
+export async function deleteCompany(companyId: string): Promise<void> {
+  if (isDemoSession()) {
+    const memberIds = demoAll<Member>('members').filter((member) => member.companyId === companyId).map((member) => member.id)
+    COMPANY_SUBCOLLECTIONS.forEach((name) => {
+      demoAll<{ id: string; companyId?: string }>(name as 'areas')
+        .filter((item) => item.companyId === companyId)
+        .forEach((item) => demoDelete(name as 'areas', item.id))
+    })
+    demoAll<CodeRequest>('code_requests')
+      .filter((request) => request.companyId === companyId || (request.memberId && memberIds.includes(request.memberId)))
+      .forEach((request) =>
+        demoPatch('code_requests', request.id, { status: 'pending_area_match', companyId: null, areaId: null, memberId: null, code: null }),
+      )
+    demoDelete('companies', companyId)
+    return
+  }
+  for (const name of COMPANY_SUBCOLLECTIONS) {
+    const snapshot = await getDocs(collection(db, 'companies', companyId, name))
+    await Promise.all(snapshot.docs.map((item) => deleteDoc(item.ref)))
+  }
+  const requests = await getDocs(query(collection(db, 'code_requests'), where('companyId', '==', companyId)))
+  await Promise.all(
+    requests.docs.map((item) =>
+      updateDoc(item.ref, { status: 'pending_area_match', companyId: null, areaId: null, memberId: null, code: null }),
+    ),
+  )
+  await deleteDoc(doc(db, 'companies', companyId))
 }
 
 export async function createArea(
@@ -382,6 +427,10 @@ export async function createMember(
     name: input.name.trim(),
     email: normalizeEmail(input.email),
     phone: input.phone?.trim(),
+    cedula: input.cedula?.trim() || undefined,
+    cargo: input.cargo?.trim() || undefined,
+    hourlyRate: input.hourlyRate && input.hourlyRate > 0 ? input.hourlyRate : undefined,
+    cvFileName: input.cvFileName || undefined,
     gender: input.gender,
     status: company.status === 'active' ? 'active' : 'standby',
     code: null,
@@ -691,6 +740,7 @@ export async function terminateMember(
   company: Company,
   member: Member,
   areaName: string,
+  reason: 'absence_limit' | 'manual' = 'manual',
 ): Promise<TerminationResult> {
   const timestamp = nowValue()
   const generated = buildTerminationMessage({
@@ -701,7 +751,7 @@ export async function terminateMember(
   })
 
   const patch: Partial<Member> = {
-    status: 'terminated_auto' as MemberStatus,
+    status: 'terminated' as MemberStatus,
     areaId: null,
     previousAreaId: member.areaId,
     terminatedAt: timestamp,
@@ -710,7 +760,7 @@ export async function terminateMember(
       message: generated.message,
       gender: generated.gender,
       variantId: generated.variantId,
-      reason: 'absence_limit',
+      reason,
       createdAt: timestamp,
     },
   }
@@ -784,10 +834,10 @@ export async function recordAbsence(
 
   const updatedMember: Member = { ...member, absenceCount: newCount }
   const shouldTerminate =
-    (settings?.autoTermination ?? true) && newCount > limit && member.status !== 'terminated_auto'
+    (settings?.autoTermination ?? true) && newCount > limit && !isTerminatedStatus(member.status)
 
   if (shouldTerminate) {
-    const result = await terminateMember(company, updatedMember, areaName)
+    const result = await terminateMember(company, updatedMember, areaName, 'absence_limit')
     return { ...result, absenceCount: newCount }
   }
 
@@ -845,4 +895,27 @@ export async function deleteTemplate(companyId: string, template: WhatsAppTempla
 
 export function planLimitFor(tier: PlanTier, email: string): number {
   return resolvePlan(email).workerLimit || ({ personal: 50, edu: 150, corporate: 500 }[tier])
+}
+
+
+export async function savePayrollRecord(record: PayrollRecord): Promise<PayrollRecord> {
+  const payload: PayrollRecord = { ...record, updatedAt: nowValue() }
+  if (isDemoSession()) {
+    demoInsert('payments' as 'members', payload as unknown as Member)
+    return payload
+  }
+  await setDoc(doc(db, 'companies', record.companyId, 'payments', record.id), payload)
+  return payload
+}
+
+export async function markPayrollPaid(
+  companyId: string,
+  record: PayrollRecord,
+): Promise<void> {
+  const paid: PayrollRecord = { ...record, status: 'paid', paidAt: nowValue(), updatedAt: nowValue() }
+  if (isDemoSession()) {
+    demoInsert('payments' as 'members', paid as unknown as Member)
+    return
+  }
+  await setDoc(doc(db, 'companies', companyId, 'payments', record.id), paid)
 }

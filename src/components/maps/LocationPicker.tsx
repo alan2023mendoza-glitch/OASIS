@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
-import { Crosshair, MapPin, Search } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
+import { Crosshair, Layers, MapPin, Minus, Plus, Search } from 'lucide-react'
 import { googleMapsApiKey } from '../../lib/firebase'
-import { guessTimezone } from '../../lib/geo'
+import { guessTimezone, requestGeolocation } from '../../lib/geo'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Field'
 import { cn } from '../../lib/utils'
@@ -14,12 +14,19 @@ export interface LocationValue {
   timezone: string
 }
 
+export type MapLayer = 'standard' | 'satellite' | 'hybrid' | 'terrain'
+
+export const MAP_LAYERS: Array<{ id: MapLayer; label: string; googleType: string }> = [
+  { id: 'standard', label: 'Estándar', googleType: 'roadmap' },
+  { id: 'satellite', label: 'Satélite', googleType: 'satellite' },
+  { id: 'hybrid', label: 'Híbrido', googleType: 'hybrid' },
+  { id: 'terrain', label: 'Relieve / Terreno', googleType: 'terrain' },
+]
+
 declare global {
   interface Window {
     __oasisMapsReady?: () => void
-    google?: {
-      maps: typeof google.maps
-    }
+    google?: { maps: typeof google.maps }
   }
 }
 
@@ -56,12 +63,14 @@ export function LocationPicker({
   className,
   height = 320,
   radiusM,
+  bathroomCircle,
 }: {
   value: LocationValue
   onChange: (next: LocationValue) => void
   className?: string
   height?: number
   radiusM?: number
+  bathroomCircle?: { lat: number; lng: number; radiusM: number }
 }) {
   const [mode, setMode] = useState<'loading' | 'places' | 'fallback'>(
     googleMapsApiKey ? 'loading' : 'fallback',
@@ -69,19 +78,28 @@ export function LocationPicker({
   const [query, setQuery] = useState(value.name)
   const [error, setError] = useState<string | null>(null)
   const [locating, setLocating] = useState(false)
+  const [layer, setLayer] = useState<MapLayer>('standard')
   const mapHostRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<google.maps.Map | null>(null)
   const markerRef = useRef<google.maps.Marker | null>(null)
   const circleRef = useRef<google.maps.Circle | null>(null)
+  const bathroomCircleRef = useRef<google.maps.Circle | null>(null)
   const autocompleteRef = useRef<google.maps.places.Autocomplete | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
+  const valueRef = useRef(value)
+  valueRef.current = value
+  const radiusRef = useRef(radiusM)
+  radiusRef.current = radiusM
+  const bathroomRef = useRef(bathroomCircle)
+  bathroomRef.current = bathroomCircle
+
   const apply = useCallback(
     (patch: Partial<LocationValue>) => {
-      const next = { ...value, ...patch }
+      const next = { ...valueRef.current, ...patch }
       onChange(next)
     },
-    [onChange, value],
+    [onChange],
   )
 
   useEffect(() => {
@@ -91,7 +109,7 @@ export function LocationPicker({
   const setPoint = useCallback(
     (lat: number, lng: number, patch: Partial<LocationValue> = {}) => {
       const next = {
-        ...value,
+        ...valueRef.current,
         lat,
         lng,
         timezone: guessTimezone(lat, lng),
@@ -105,7 +123,7 @@ export function LocationPicker({
         if ((mapRef.current.getZoom() ?? 0) < 15) mapRef.current.setZoom(16)
       }
     },
-    [onChange, value],
+    [onChange],
   )
 
   useEffect(() => {
@@ -118,27 +136,19 @@ export function LocationPicker({
       .then(() => {
         if (cancelled || !mapHostRef.current || !window.google?.maps) return
         setMode('places')
-        const center = value.lat && value.lng ? { lat: value.lat, lng: value.lng } : DEFAULT_CENTER
+        const current = valueRef.current
+        const center = current.lat && current.lng ? { lat: current.lat, lng: current.lng } : DEFAULT_CENTER
         const map = new window.google.maps.Map(mapHostRef.current, {
           center,
-          zoom: value.lat ? 16 : 12,
+          zoom: current.lat ? 16 : 12,
           mapTypeControl: false,
           streetViewControl: false,
           fullscreenControl: false,
+          zoomControl: true,
+          scaleControl: true,
           clickableIcons: false,
+          // greedy = pinch-to-zoom con dos dedos y arrastre suave en móvil y escritorio.
           gestureHandling: 'greedy',
-          styles: [
-            { elementType: 'geometry', stylers: [{ color: '#1b1f26' }] },
-            { elementType: 'labels.text.stroke', stylers: [{ color: '#14171c' }] },
-            { elementType: 'labels.text.fill', stylers: [{ color: '#9aa3af' }] },
-            { featureType: 'poi', elementType: 'labels.text.fill', stylers: [{ color: '#9aa3af' }] },
-            { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#18211d' }] },
-            { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#2a2f38' }] },
-            { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#14171c' }] },
-            { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#3a3f49' }] },
-            { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0e141a' }] },
-            { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#1f242c' }] },
-          ],
         })
         mapRef.current = map
         const marker = new window.google.maps.Marker({
@@ -149,27 +159,34 @@ export function LocationPicker({
         })
         markerRef.current = marker
 
-        if (typeof radiusM === 'number') {
-          const circle = new window.google.maps.Circle({
+        const drawCircle = (target: { lat: number; lng: number }, radius: number, color: string) =>
+          new window.google.maps.Circle({
             map,
-            center,
-            radius: radiusM,
-            strokeColor: '#10B981',
+            center: target,
+            radius,
+            strokeColor: color,
             strokeOpacity: 0.85,
             strokeWeight: 2,
-            fillColor: '#10B981',
+            fillColor: color,
             fillOpacity: 0.12,
             editable: false,
             clickable: false,
           })
-          circleRef.current = circle
+
+        if (typeof radiusRef.current === 'number') circleRef.current = drawCircle(center, radiusRef.current, '#10B981')
+        if (bathroomRef.current) {
+          bathroomCircleRef.current = drawCircle(
+            { lat: bathroomRef.current.lat, lng: bathroomRef.current.lng },
+            bathroomRef.current.radiusM,
+            '#D97706',
+          )
         }
 
         map.addListener('click', (event: google.maps.MapMouseEvent) => {
           if (!event.latLng) return
           const lat = event.latLng.lat()
           const lng = event.latLng.lng()
-          setPoint(lat, lng, { address: value.address || `Pin en ${lat.toFixed(5)}, ${lng.toFixed(5)}` })
+          setPoint(lat, lng, { address: valueRef.current.address || `Pin en ${lat.toFixed(5)}, ${lng.toFixed(5)}` })
         })
 
         marker.addListener('dragend', () => {
@@ -193,8 +210,8 @@ export function LocationPicker({
             }
             const lat = place.geometry.location.lat()
             const lng = place.geometry.location.lng()
-            const address = place.formatted_address || place.name || value.address
-            const name = place.name || value.name
+            const address = place.formatted_address || place.name || valueRef.current.address
+            const name = place.name || valueRef.current.name
             setError(null)
             setPoint(lat, lng, { address, name })
           })
@@ -219,27 +236,40 @@ export function LocationPicker({
     const circle = circleRef.current
     if (!circle || typeof radiusM !== 'number') return
     circle.setRadius(radiusM)
-    circle.setCenter({ lat: value.lat, lng: value.lng })
+    if (value.lat && value.lng) circle.setCenter({ lat: value.lat, lng: value.lng })
   }, [radiusM, value.lat, value.lng])
 
-  const locateMe = async () => {
-    if (!('geolocation' in navigator)) {
-      setError('Geolocalización no disponible en este navegador.')
-      return
+  useEffect(() => {
+    const circle = bathroomCircleRef.current
+    if (!circle || !bathroomCircle) return
+    circle.setRadius(bathroomCircle.radiusM)
+    circle.setCenter({ lat: bathroomCircle.lat, lng: bathroomCircle.lng })
+  }, [bathroomCircle])
+
+  const changeLayer = (next: MapLayer) => {
+    setLayer(next)
+    const googleType = MAP_LAYERS.find((item) => item.id === next)?.googleType
+    if (mapRef.current && googleType) {
+      mapRef.current.setMapTypeId(googleType as google.maps.MapTypeId)
     }
+  }
+
+  const zoomBy = (delta: number) => {
+    if (!mapRef.current) return
+    mapRef.current.setZoom((mapRef.current.getZoom() ?? 16) + delta)
+  }
+
+  const locateMe = async () => {
     setLocating(true)
     setError(null)
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setPoint(pos.coords.latitude, pos.coords.longitude)
-        setLocating(false)
-      },
-      () => {
-        setError('No se pudo obtener tu ubicación actual.')
-        setLocating(false)
-      },
-      { enableHighAccuracy: true, timeout: 12000 },
-    )
+    try {
+      const coords = await requestGeolocation()
+      setPoint(coords.lat, coords.lng)
+    } catch {
+      setError('No se pudo obtener tu ubicación actual. Marca el pin en el mapa.')
+    } finally {
+      setLocating(false)
+    }
   }
 
   return (
@@ -257,37 +287,82 @@ export function LocationPicker({
             placeholder={
               mode === 'places'
                 ? 'Busca el nombre de tu empresa o dirección…'
-                : 'Nombre de la empresa (referencia) — marca el pin en el mapa'
+                : 'Nombre de la empresa (referencia) — toca el mapa para fijar el pin'
             }
             className="pl-9"
           />
         </div>
-        <Button type="button" variant="secondary" onClick={locateMe} loading={locating}>
+        <Button type="button" variant="secondary" onClick={() => void locateMe()} loading={locating}>
           <Crosshair className="h-4 w-4" />
-          Mi ubicación
+          Mi ubicación (GPS)
         </Button>
       </div>
 
-      {mode !== 'places' && (
-        <div className="rounded-xl border border-accent-amber/20 bg-accent-amber/5 px-3.5 py-2.5 text-xs leading-relaxed text-muted">
-          <span className="font-semibold text-accent-amber">Mapa interactivo de respaldo.</span>{' '}
-          {googleMapsApiKey
-            ? 'Cargando Google Places… si no carga, puedes marcar el pin exacto en el mapa.'
-            : 'No hay clave de Google Maps configurada; marca el pin exacto en el mapa para fijar la sede.'}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted">
+          <Layers className="h-3.5 w-3.5" /> Vista del mapa
+        </span>
+        <div className="flex flex-wrap gap-1 rounded-xl border border-line bg-surface2 p-1">
+          {MAP_LAYERS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => changeLayer(item.id)}
+              aria-pressed={layer === item.id}
+              className={cn(
+                'rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition',
+                layer === item.id ? 'bg-surface text-content shadow-soft' : 'text-muted hover:text-content',
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
-      )}
+        <span className="text-[10px] text-muted">Pellizca con dos dedos para zoom · arrastra para moverte · toca para fijar la sede</span>
+      </div>
 
-      <div className="overflow-hidden rounded-2xl border border-line bg-[#0b0e12]">
+      <div className="relative overflow-hidden rounded-2xl border border-line bg-[#0b0e12]">
         {mode === 'places' ? (
-          <div ref={mapHostRef} style={{ height }} className="w-full" />
+          <div ref={mapHostRef} style={{ height }} className="w-full touch-none" />
         ) : (
-          <FallbackMap
+          <SlippyMap
             lat={value.lat || DEFAULT_CENTER.lat}
             lng={value.lng || DEFAULT_CENTER.lng}
+            selectedLat={value.lat}
+            selectedLng={value.lng}
             onPick={(lat, lng) => setPoint(lat, lng)}
             height={height}
             radiusM={radiusM}
+            bathroomCircle={bathroomCircle}
+            layer={layer}
           />
+        )}
+        <div className="absolute right-3 top-3 flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={() => void locateMe()}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface/95 text-accent-green shadow-soft backdrop-blur transition hover:text-content"
+            aria-label="Ir a mi ubicación GPS"
+            title="Mi ubicación GPS"
+          >
+            <Crosshair className="h-4 w-4" />
+          </button>
+          {mode === 'places' ? (
+            <>
+              <button type="button" onClick={() => zoomBy(1)} className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface/95 text-content shadow-soft" aria-label="Acercar">
+                <Plus className="h-4 w-4" />
+              </button>
+              <button type="button" onClick={() => zoomBy(-1)} className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface/95 text-content shadow-soft" aria-label="Alejar">
+                <Minus className="h-4 w-4" />
+              </button>
+            </>
+          ) : null}
+        </div>
+        {mode === 'fallback' && (
+          <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-full border border-line bg-surface/95 px-3 py-1.5 text-[11px] text-muted backdrop-blur">
+            <MapPin className="h-3.5 w-3.5 text-accent-green" />
+            Arrastra, pellizca o toca para fijar el pin exacto
+          </div>
         )}
       </div>
 
@@ -333,62 +408,254 @@ export function LocationPicker({
   )
 }
 
-function FallbackMap({
+/* ---------- Mapa interactivo de respaldo (sin clave de Google Maps) ---------- */
+
+function latLngToWorld(lat: number, lng: number, zoom: number): { x: number; y: number } {
+  const size = 256 * 2 ** zoom
+  const sin = Math.sin((lat * Math.PI) / 180)
+  return {
+    x: ((lng + 180) / 360) * size,
+    y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * size,
+  }
+}
+
+function worldToLatLng(x: number, y: number, zoom: number): { lat: number; lng: number } {
+  const size = 256 * 2 ** zoom
+  const lng = (x / size) * 360 - 180
+  const n = Math.PI - (2 * Math.PI * y) / size
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)))
+  return { lat, lng }
+}
+
+function tileUrl(layer: MapLayer, z: number, x: number, y: number): string {
+  const n = 2 ** z
+  const wrapX = ((x % n) + n) % n
+  if (layer === 'satellite' || layer === 'hybrid') {
+    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${wrapX}`
+  }
+  if (layer === 'terrain') return `https://a.tile.opentopomap.org/${z}/${wrapX}/${y}.png`
+  return `https://tile.openstreetmap.org/${z}/${wrapX}/${y}.png`
+}
+
+function SlippyMap({
   lat,
   lng,
+  selectedLat,
+  selectedLng,
   onPick,
   height,
   radiusM,
+  bathroomCircle,
+  layer,
 }: {
   lat: number
   lng: number
+  selectedLat?: number
+  selectedLng?: number
   onPick: (lat: number, lng: number) => void
   height: number
   radiusM?: number
+  bathroomCircle?: { lat: number; lng: number; radiusM: number }
+  layer: MapLayer
 }) {
-  const size = 0.045
-  const minLat = lat - size
-  const maxLat = lat + size
-  const minLng = lng - size
-  const maxLng = lng + size
-  const src = `https://www.openstreetmap.org/export/embed.html?bbox=${minLng}%2C${minLat}%2C${maxLng}%2C${maxLat}&layer=mapnik&marker=${lat}%2C${lng}`
+  const [zoom, setZoom] = useState(16)
+  const [center, setCenter] = useState({ lat, lng })
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>())
+  const pinchRef = useRef<number | null>(null)
+  const movedRef = useRef(false)
+  const tapStartRef = useRef<{ x: number; y: number; t: number } | null>(null)
+  const centerRef = useRef(center)
+  centerRef.current = center
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
 
-  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect()
-    const xRatio = (event.clientX - rect.left) / rect.width
-    const yRatio = (event.clientY - rect.top) / rect.height
-    const nextLng = minLng + xRatio * (maxLng - minLng)
-    const nextLat = maxLat - yRatio * (maxLat - minLat)
-    onPick(nextLat, nextLng)
+  useEffect(() => {
+    setCenter({ lat, lng })
+  }, [lat, lng])
+
+  const clampZoom = (value: number) => Math.min(19, Math.max(3, Math.round(value)))
+
+  const panBy = (dx: number, dy: number) => {
+    const world = latLngToWorld(centerRef.current.lat, centerRef.current.lng, zoomRef.current)
+    const next = worldToLatLng(world.x - dx, world.y - dy, zoomRef.current)
+    setCenter({ lat: Math.max(-85, Math.min(85, next.lat)), lng: next.lng })
   }
 
+  const zoomAt = (factor: number) => {
+    setZoom((current) => clampZoom(current + Math.log2(Math.max(0.1, factor))))
+  }
+
+  const handleWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    zoomAt(event.deltaY < 0 ? 1.25 : 0.8)
+  }
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.currentTarget.setPointerCapture(event.pointerId)
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    movedRef.current = false
+    tapStartRef.current = { x: event.clientX, y: event.clientY, t: Date.now() }
+    if (pointersRef.current.size === 2) {
+      const [a, b] = [...pointersRef.current.values()]
+      pinchRef.current = Math.hypot(a.x - b.x, a.y - b.y)
+    }
+  }
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const previous = pointersRef.current.get(event.pointerId)
+    if (!previous) return
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (pointersRef.current.size === 2 && pinchRef.current) {
+      const [a, b] = [...pointersRef.current.values()]
+      const distance = Math.hypot(a.x - b.x, a.y - b.y)
+      if (distance > 0 && pinchRef.current > 0) {
+        zoomAt(distance / pinchRef.current)
+        pinchRef.current = distance
+        movedRef.current = true
+      }
+      return
+    }
+    const dx = event.clientX - previous.x
+    const dy = event.clientY - previous.y
+    if (Math.abs(dx) + Math.abs(dy) > 2) {
+      movedRef.current = true
+      panBy(dx, dy)
+    }
+  }
+
+  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const wasTap = !movedRef.current && tapStartRef.current && Date.now() - tapStartRef.current.t < 400
+    pointersRef.current.delete(event.pointerId)
+    if (pointersRef.current.size < 2) pinchRef.current = null
+    if (wasTap && pointersRef.current.size === 0) {
+      const rect = event.currentTarget.getBoundingClientRect()
+      const world = latLngToWorld(centerRef.current.lat, centerRef.current.lng, zoomRef.current)
+      const next = worldToLatLng(
+        world.x + (event.clientX - rect.left - rect.width / 2),
+        world.y + (event.clientY - rect.top - rect.height / 2),
+        zoomRef.current,
+      )
+      onPick(next.lat, next.lng)
+      setCenter(next)
+    }
+    tapStartRef.current = null
+  }
+
+  const world = latLngToWorld(center.lat, center.lng, zoom)
+  const centerTileX = Math.floor(world.x / 256)
+  const centerTileY = Math.floor(world.y / 256)
+  const tiles: Array<{ key: string; x: number; y: number; tx: number; ty: number }> = []
+  for (let dx = -3; dx <= 3; dx += 1) {
+    for (let dy = -2; dy <= 2; dy += 1) {
+      const tx = centerTileX + dx
+      const ty = centerTileY + dy
+      tiles.push({
+        key: `${tx}-${ty}`,
+        x: tx * 256 - world.x,
+        y: ty * 256 - world.y,
+        tx,
+        ty,
+      })
+    }
+  }
+
+  const metersPerPixel = (156543.03392 * Math.cos((center.lat * Math.PI) / 180)) / 2 ** zoom
+  const pinWorld = selectedLat && selectedLng ? latLngToWorld(selectedLat, selectedLng, zoom) : null
+  const pinOffset = pinWorld ? { dx: pinWorld.x - world.x, dy: pinWorld.y - world.y } : null
+  const circlePx = typeof radiusM === 'number' && radiusM > 0 ? (radiusM * 2) / metersPerPixel : 0
+  const bathroomWorld = bathroomCircle ? latLngToWorld(bathroomCircle.lat, bathroomCircle.lng, zoom) : null
+  const bathroomOffset = bathroomWorld ? { dx: bathroomWorld.x - world.x, dy: bathroomWorld.y - world.y } : null
+  const bathroomPx = bathroomCircle ? (bathroomCircle.radiusM * 2) / metersPerPixel : 0
+
   return (
-    <div className="relative" style={{ height }}>
-      <iframe
-        title="Mapa de ubicación"
-        src={src}
-        className="h-full w-full border-0 grayscale-[0.2] contrast-[1.05]"
-        loading="lazy"
-      />
-      <button
-        type="button"
-        onClick={handleClick}
-        className="absolute inset-0 cursor-crosshair bg-transparent"
-        aria-label="Marcar ubicación en el mapa"
-        title="Haz clic para fijar el pin"
-      />
-      {typeof radiusM === 'number' && radiusM > 0 && (
+    <div
+      className="relative w-full cursor-grab touch-none select-none overflow-hidden active:cursor-grabbing"
+      style={{ height }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onWheel={handleWheel}
+      role="application"
+      aria-label="Mapa interactivo: arrastra, pellizca para zoom y toca para fijar el pin"
+    >
+      {tiles.map((tile) => (
+        <img
+          key={tile.key}
+          src={tileUrl(layer, zoom, tile.tx, tile.ty)}
+          alt=""
+          draggable={false}
+          className="pointer-events-none absolute left-1/2 top-1/2 h-[256px] w-[256px] max-w-none"
+          style={{ transform: `translate(calc(-50% + ${tile.x}px), calc(-50% + ${tile.y}px))` }}
+          loading="lazy"
+        />
+      ))}
+      {layer === 'hybrid' &&
+        tiles.map((tile) => (
+          <img
+            key={`label-${tile.key}`}
+            src={`https://a.basemaps.cartocdn.com/light_only_labels/${zoom}/${((tile.tx % 2 ** zoom) + 2 ** zoom) % 2 ** zoom}/${tile.ty}.png`}
+            alt=""
+            draggable={false}
+            className="pointer-events-none absolute left-1/2 top-1/2 h-[256px] w-[256px] max-w-none opacity-90"
+            style={{ transform: `translate(calc(-50% + ${tile.x}px), calc(-50% + ${tile.y}px))` }}
+            loading="lazy"
+          />
+        ))}
+
+      {bathroomOffset && bathroomPx > 0 && (
         <div
-          className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent-green/70 bg-accent-green/10"
+          className="pointer-events-none absolute left-1/2 top-1/2 rounded-full border-2 border-dashed border-accent-amber/80 bg-accent-amber/10"
           style={{
-            width: Math.min(Math.max(radiusM * 0.12, 14), height * 1.4),
-            height: Math.min(Math.max(radiusM * 0.12, 14), height * 1.4),
+            width: bathroomPx,
+            height: bathroomPx,
+            transform: `translate(calc(-50% + ${bathroomOffset.dx}px), calc(-50% + ${bathroomOffset.dy}px))`,
           }}
         />
       )}
-      <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-[11px] text-muted backdrop-blur">
-        <MapPin className="h-3.5 w-3.5 text-accent-green" />
-        Clic en el mapa para fijar el pin exacto
+      {pinOffset && circlePx > 0 && (
+        <div
+          className="pointer-events-none absolute left-1/2 top-1/2 rounded-full border-2 border-accent-green/80 bg-accent-green/10"
+          style={{
+            width: circlePx,
+            height: circlePx,
+            transform: `translate(calc(-50% + ${pinOffset.dx}px), calc(-50% + ${pinOffset.dy}px))`,
+          }}
+        />
+      )}
+      <div
+        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-full"
+        style={
+          pinOffset
+            ? { transform: `translate(calc(-50% + ${pinOffset.dx}px), calc(-100% + ${pinOffset.dy}px))` }
+            : undefined
+        }
+      >
+        <MapPin className="h-9 w-9 fill-accent-green text-surface drop-shadow-lg" />
+      </div>
+
+      <div className="absolute right-3 top-14 flex flex-col gap-1.5">
+        <button
+          type="button"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={() => setZoom((current) => clampZoom(current + 1))}
+          className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface/95 text-content shadow-soft"
+          aria-label="Acercar mapa"
+        >
+          <Plus className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={() => setZoom((current) => clampZoom(current - 1))}
+          className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface/95 text-content shadow-soft"
+          aria-label="Alejar mapa"
+        >
+          <Minus className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="pointer-events-none absolute bottom-2 right-3 rounded-md bg-black/45 px-1.5 py-0.5 text-[9px] text-white/85">
+        {layer === 'satellite' || layer === 'hybrid' ? 'Esri World Imagery' : layer === 'terrain' ? 'OpenTopoMap' : '© OpenStreetMap'}
       </div>
     </div>
   )

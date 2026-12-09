@@ -11,6 +11,7 @@ import {
 import { useCompanyContext } from './CompanyLayout'
 import { useData } from '../context/DataContext'
 import { useToast } from '../context/ToastContext'
+import { useLanguage } from '../context/LanguageContext'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Field, Input, Textarea } from '../components/ui/Field'
@@ -18,7 +19,7 @@ import { Modal } from '../components/ui/Modal'
 import { Badge } from '../components/ui/Badge'
 import { EmptyState } from '../components/ui/EmptyState'
 import { createCustomTemplate, deleteTemplate, saveTemplate } from '../lib/services'
-import { TEMPLATE_VARIABLES, renderTemplate } from '../lib/templates'
+import { effectiveTemplates, TEMPLATE_VARIABLES, renderTemplate } from '../lib/templates'
 import { openWhatsApp } from '../lib/whatsapp'
 import { formatDateTime } from '../lib/utils'
 import type { WhatsAppTemplate } from '../lib/types'
@@ -35,6 +36,7 @@ export function TemplatesPage() {
   const { getBundle } = useData()
   const toast = useToast()
   const bundle = getBundle(company.id)
+  const { t } = useLanguage()
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<WhatsAppTemplate | null>(null)
@@ -44,7 +46,7 @@ export function TemplatesPage() {
   const [busy, setBusy] = useState(false)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
 
-  const templates = bundle.templates
+  const templates = effectiveTemplates(bundle.templates, company.id)
   const systemCount = templates.filter((template) => template.system).length
   const customCount = templates.filter((template) => !template.system).length
   const activeCount = templates.filter((template) => template.active).length
@@ -142,7 +144,7 @@ export function TemplatesPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-lg font-semibold text-content">Plantillas de WhatsApp</h2>
+          <h2 className="w-full break-words font-display text-lg font-semibold leading-snug text-content">{t('templates')} de WhatsApp</h2>
           <p className="text-[11px] text-muted">
             Mensajes editables para baño, perímetro e inasistencias.
           </p>

@@ -11,6 +11,7 @@ import {
 import { useCompanyContext } from './CompanyLayout'
 import { useData } from '../context/DataContext'
 import { useAuth } from '../context/AuthContext'
+import { useLanguage } from '../context/LanguageContext'
 import { useToast } from '../context/ToastContext'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
@@ -19,7 +20,7 @@ import { Modal } from '../components/ui/Modal'
 import { Badge } from '../components/ui/Badge'
 import { EmptyState } from '../components/ui/EmptyState'
 import { createDeduction, deleteDeduction, settleDeduction } from '../lib/services'
-import { formatDate, formatMoney, initials } from '../lib/utils'
+import { formatDate, formatMoney, initials , isTerminatedStatus} from '../lib/utils'
 import type { Deduction } from '../lib/types'
 
 function statusMeta(status: Deduction['status']): {
@@ -46,6 +47,7 @@ export function DeductionsPage() {
   const { user } = useAuth()
   const toast = useToast()
   const bundle = getBundle(company.id)
+  const { t } = useLanguage()
 
   const [modalOpen, setModalOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -62,7 +64,7 @@ export function DeductionsPage() {
   const members = useMemo(
     () =>
       bundle.members
-        .filter((member) => member.status !== 'terminated_auto')
+        .filter((member) => !isTerminatedStatus(member.status))
         .sort((a, b) => a.name.localeCompare(b.name, 'es')),
     [bundle.members],
   )
@@ -151,7 +153,7 @@ export function DeductionsPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-lg font-semibold text-content">Descuentos por insumos</h2>
+          <h2 className="w-full break-words font-display text-lg font-semibold leading-snug text-content">{t('deductions')} por insumos</h2>
           <p className="text-[11px] text-muted">
             Cobro directo o cuotas elegidas por el trabajador en Mi Camello.
           </p>

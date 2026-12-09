@@ -1,6 +1,7 @@
 export type CompanyStatus = 'standby' | 'active' | 'suspended'
 export type PlanTier = 'personal' | 'edu' | 'corporate'
-export type MemberStatus = 'active' | 'standby' | 'terminated_auto' | 'inactive'
+export type MemberStatus = 'active' | 'standby' | 'terminated' | 'terminated_auto' | 'inactive'
+export type PayrollStatus = 'pending' | 'paid'
 export type MemberGender = 'masculino' | 'femenino' | 'neutro'
 export type DeductionMode = 'direct' | 'installments'
 export type DeductionStatus =
@@ -48,6 +49,8 @@ export interface Company {
   id: string
   ownerUid: string
   name: string
+  /** Nombre en minúsculas sin espacios extra: clave de búsqueda case-insensitive en Mi Camello. */
+  nameLowercase?: string
   contactEmail: string
   phone?: string
   planTier: PlanTier
@@ -82,6 +85,8 @@ export interface CompanySettings {
   absenceLimit: number
   whatsappEnabled: boolean
   autoTermination: boolean
+  /** Valor/hora general (USD) para el módulo de Pagos y Nómina. */
+  hourlyRate?: number
   updatedAt: number
 }
 
@@ -98,7 +103,7 @@ export interface TerminationInfo {
   message: string
   gender: MemberGender
   variantId: string
-  reason: 'absence_limit'
+  reason: 'absence_limit' | 'manual'
   createdAt: number
 }
 
@@ -110,6 +115,14 @@ export interface Member {
   name: string
   email: string
   phone?: string
+  /** Cédula / documento (extraído del CV si se subió). */
+  cedula?: string
+  /** Cargo / puesto (extraído del CV si se subió). */
+  cargo?: string
+  /** Valor/hora individual (USD); si falta, se usa el de la empresa. */
+  hourlyRate?: number
+  /** Nombre del archivo de CV con el que se creó/importó el expediente. */
+  cvFileName?: string
   gender: MemberGender
   status: MemberStatus
   code?: string | null
@@ -206,6 +219,24 @@ export interface WhatsAppTemplate {
   updatedAt?: number
 }
 
+export interface PayrollRecord {
+  id: string
+  companyId: string
+  memberId: string
+  areaId?: string | null
+  /** Clave del periodo: 'todo', 'semana' o 'yyyy-MM'. */
+  periodKey: string
+  effectiveMinutes: number
+  hourlyRate: number
+  gross: number
+  deductionsTotal: number
+  net: number
+  status: PayrollStatus
+  paidAt?: number | null
+  createdAt: number
+  updatedAt?: number
+}
+
 export interface CompanyBundle {
   areas: Area[]
   members: Member[]
@@ -213,6 +244,7 @@ export interface CompanyBundle {
   attendance: AttendanceRecord[]
   deductions: Deduction[]
   templates: WhatsAppTemplate[]
+  payments: PayrollRecord[]
 }
 
 export interface MemberMetrics {

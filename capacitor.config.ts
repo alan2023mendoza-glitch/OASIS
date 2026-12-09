@@ -3,8 +3,11 @@ import type { CapacitorConfig } from '@capacitor/cli'
 
 declare const process: { env: Record<string, string | undefined> }
 
+// Web Client ID real de google-services.json (client_type 3, proyecto mi-camello-d30c0)
 const googleWebClientId =
-  process.env.GOOGLE_WEB_CLIENT_ID ?? process.env.VITE_GOOGLE_WEB_CLIENT_ID ?? ''
+  process.env.GOOGLE_WEB_CLIENT_ID ??
+  process.env.VITE_GOOGLE_WEB_CLIENT_ID ??
+  '611357947586-1nspc5fg8rgc97ndcpi3v0bro1hn9b95.apps.googleusercontent.com'
 
 const config: CapacitorConfig = {
   appId: 'com.micamello.oasis',

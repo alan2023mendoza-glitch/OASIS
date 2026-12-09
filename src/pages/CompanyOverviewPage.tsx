@@ -12,19 +12,21 @@ import {
   Wallet,
 } from 'lucide-react'
 import { useData } from '../context/DataContext'
+import { useLanguage } from '../context/LanguageContext'
 import { useCompanyContext } from './CompanyLayout'
 import { Badge, MemberStatusBadge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
-import { formatDateTime, formatMinutes, formatMoney, humanDateKey, initials } from '../lib/utils'
+import { formatDateTime, formatMinutes, formatMoney, humanDateKey, initials , isTerminatedStatus} from '../lib/utils'
 import { memberMetrics } from '../lib/metrics'
 
 export function CompanyOverviewPage() {
   const { company } = useCompanyContext()
   const { getBundle, pendingRequests } = useData()
   const bundle = getBundle(company.id)
+  const { t } = useLanguage()
 
-  const activeMembers = bundle.members.filter((member) => member.status !== 'terminated_auto')
-  const terminated = bundle.members.filter((member) => member.status === 'terminated_auto')
+  const activeMembers = bundle.members.filter((member) => !isTerminatedStatus(member.status))
+  const terminated = bundle.members.filter((member) => isTerminatedStatus(member.status))
   const readyCodes = activeMembers.filter((member) => member.codeStatus === 'ready').length
   const pendingWorkerChoice = bundle.deductions.filter(
     (deduction) => deduction.status === 'pending_worker_choice',
@@ -44,31 +46,40 @@ export function CompanyOverviewPage() {
     0,
   )
 
+  void readyCodes
+  void weeklyEffective
+  void weeklyBathroom
+  const todayKeyValue = new Date().toISOString().slice(0, 10)
+  const todayRecords = bundle.attendance.filter((record) => record.date === todayKeyValue)
+  const todayEffective = todayRecords.reduce((sum, record) => sum + record.effectiveMinutes, 0)
+  const todayNonWorked = todayRecords.reduce((sum, record) => sum + record.nonWorkedMinutes, 0)
+  const absenceTotal = bundle.attendance.filter((record) => record.kind === 'absence').length
   const stats = [
-    { label: 'Trabajadores activos', value: activeMembers.length, hint: `${terminated.length} bajas`, icon: Users },
-    { label: 'Áreas', value: bundle.areas.length, hint: 'operativas', icon: Layers },
-    { label: 'Códigos listos', value: readyCodes, hint: 'de un solo uso', icon: KeyRound },
-    { label: 'Tiempo efectivo semanal', value: formatMinutes(weeklyEffective), hint: 'equipo', icon: Clock3 },
-    { label: 'Descanso semanal', value: formatMinutes(weeklyBathroom), hint: 'acumulado', icon: Clock3 },
+    { label: t('activeWorkers'), value: activeMembers.length, hint: `${terminated.length} bajas`, icon: Users, href: `/companies/${company.id}/attendance` },
+    { label: t('areas'), value: bundle.areas.length, hint: 'toca para ir a las áreas', icon: Layers, href: '#areas' },
+    { label: t('recordsToday'), value: todayRecords.length, hint: 'ver detalle', icon: Clock3, href: `/companies/${company.id}/attendance?metric=records-today` },
+    { label: t('effectiveToday'), value: formatMinutes(todayEffective), hint: 'ver detalle', icon: Clock3, href: `/companies/${company.id}/attendance?metric=effective` },
+    { label: t('notWorked'), value: formatMinutes(todayNonWorked), hint: 'ver detalle', icon: Clock3, href: `/companies/${company.id}/attendance?metric=nonworked` },
+    { label: t('absences'), value: absenceTotal, hint: 'ver detalle', icon: UserX, href: `/companies/${company.id}/attendance?metric=absences` },
   ]
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         {stats.map((stat) => (
-          <div key={stat.label} className="card p-4">
-            <div className="flex items-center justify-between">
+          <Link key={stat.label} to={stat.href} className="card p-4 transition hover:border-accent-green/50">
+            <div className="flex items-center justify-between gap-2">
               <p className="label">{stat.label}</p>
-              <stat.icon className="h-4 w-4 text-accent-green" />
+              <stat.icon className="h-4 w-4 shrink-0 text-accent-green" />
             </div>
             <p className="mt-3 font-display text-xl font-semibold text-content">{stat.value}</p>
-            <p className="text-[10px] text-muted">{stat.hint}</p>
-          </div>
+            <p className="text-[10px] text-accent-green">{stat.hint}</p>
+          </Link>
         ))}
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[1.25fr_0.75fr]">
-        <div className="card overflow-hidden">
+        <div id="areas" className="card scroll-mt-24 overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-5 py-4">
             <div>
               <p className="text-sm font-semibold text-content">Áreas y trabajadores</p>
@@ -87,7 +98,7 @@ export function CompanyOverviewPage() {
               {bundle.areas.map((area) => {
                 const members = activeMembers.filter((member) => member.areaId === area.id)
                 return (
-                  <div key={area.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                  <Link key={area.id} to={`/companies/${company.id}/areas/${area.id}`} className="flex flex-wrap items-center gap-3 px-5 py-3 transition hover:bg-surface2">
                     <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface2 text-[10px] font-bold text-content">
                       {area.name.slice(0, 2).toUpperCase()}
                     </span>
@@ -112,7 +123,8 @@ export function CompanyOverviewPage() {
                       )}
                     </div>
                     <Badge tone="neutral">{members.length}</Badge>
-                  </div>
+                    <span className="text-[11px] font-semibold text-accent-green">Abrir área</span>
+                  </Link>
                 )
               })}
             </div>
@@ -132,6 +144,11 @@ export function CompanyOverviewPage() {
             <Link to={`/companies/${company.id}/deductions`}>
               <Button variant="secondary" size="sm" className="mt-3 w-full">
                 Ver módulo de descuentos
+              </Button>
+            </Link>
+            <Link to={`/companies/${company.id}/payroll`}>
+              <Button variant="secondary" size="sm" className="mt-2 w-full">
+                Pagos y Nómina General
               </Button>
             </Link>
           </div>

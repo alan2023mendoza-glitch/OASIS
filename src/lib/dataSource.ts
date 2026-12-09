@@ -9,8 +9,10 @@ import type {
   CompanySettings,
   Deduction,
   Member,
+  PayrollRecord,
   WhatsAppTemplate,
 } from './types'
+import { nameLowercaseOf } from './utils'
 import { format, subDays } from 'date-fns'
 
 export type Unsubscribe = () => void
@@ -20,6 +22,7 @@ export type CompanySubName =
   | 'attendance'
   | 'deductions'
   | 'templates'
+  | 'payments'
   | 'settings'
 
 function mapDocs<T>(docs: Array<{ id: string; data: () => Record<string, unknown> }>): T[] {
@@ -42,7 +45,9 @@ export function watchCompanies(uid: string, callback: (companies: Company[]) => 
   return onSnapshot(
     q,
     (snapshot) => {
-      const companies = mapDocs<Company>(snapshot.docs).sort((a, b) => a.createdAt - b.createdAt)
+      const companies = mapDocs<Company>(snapshot.docs)
+        .map((company) => ({ ...company, nameLowercase: company.nameLowercase ?? nameLowercaseOf(company.name) }))
+        .sort((a, b) => a.createdAt - b.createdAt)
       callback(companies)
     },
     (error) => {
@@ -133,4 +138,4 @@ export function watchPendingCodeRequests(callback: (requests: CodeRequest[]) => 
   )
 }
 
-export type { Area, AttendanceRecord, CodeRequest, Company, CompanySettings, Deduction, Member, WhatsAppTemplate }
+export type { Area, AttendanceRecord, CodeRequest, Company, CompanySettings, Deduction, Member, PayrollRecord, WhatsAppTemplate }

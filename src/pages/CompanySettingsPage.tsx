@@ -11,7 +11,10 @@ import {
   Trash2,
   Users,
 } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useCompanyContext } from './CompanyLayout'
+import { WhatsAppAutomationPanel } from '../components/whatsapp/WhatsAppAutomationPanel'
+import { useLanguage } from '../context/LanguageContext'
 import { useData } from '../context/DataContext'
 import { useToast } from '../context/ToastContext'
 import { Card, CardHeader } from '../components/ui/Card'
@@ -25,17 +28,20 @@ import { AddAreaModal } from '../components/tree/CompanyModals'
 import {
   defaultCompanySettings,
   deleteArea,
+  deleteCompany,
   saveCompanySettings,
   updateArea,
   verifyCompany,
 } from '../lib/services'
-import { formatDate } from '../lib/utils'
+import { formatDate , isTerminatedStatus} from '../lib/utils'
 import type { Area, CompanySettings } from '../lib/types'
 
 export function CompanySettingsPage() {
   const { company } = useCompanyContext()
   const { getBundle } = useData()
   const toast = useToast()
+  const navigate = useNavigate()
+  const { t } = useLanguage()
   const bundle = getBundle(company.id)
 
   const [form, setForm] = useState<CompanySettings>(
@@ -50,6 +56,9 @@ export function CompanySettingsPage() {
   const [editDescription, setEditDescription] = useState('')
   const [deletingArea, setDeletingArea] = useState<Area | null>(null)
   const [areaBusy, setAreaBusy] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteConfirmText, setDeleteConfirmText] = useState('')
+  const [deletingCompany, setDeletingCompany] = useState(false)
 
   const settingsStamp = bundle.settings?.updatedAt
 
@@ -145,10 +154,27 @@ export function CompanySettingsPage() {
     }
   }
 
+  const confirmDeleteCompany = async () => {
+    if (deleteConfirmText.trim().toLowerCase() !== company.name.trim().toLowerCase()) {
+      toast.error('Confirmación requerida', 'Escribe el nombre exacto de la empresa para eliminarla.')
+      return
+    }
+    setDeletingCompany(true)
+    try {
+      await deleteCompany(company.id)
+      toast.success('Empresa eliminada', `${company.name} y sus áreas fueron eliminadas y los miembros desvinculados.`)
+      navigate('/', { replace: true })
+    } catch (error) {
+      toast.error('No se pudo eliminar', error instanceof Error ? error.message : undefined)
+    } finally {
+      setDeletingCompany(false)
+    }
+  }
+
   const confirmDeleteArea = async () => {
     if (!deletingArea) return
     const withMembers = bundle.members.some(
-      (member) => member.areaId === deletingArea.id && member.status !== 'terminated_auto',
+      (member) => member.areaId === deletingArea.id && !isTerminatedStatus(member.status),
     )
     if (withMembers) {
       toast.error('Área con trabajadores', 'Mueve o da de baja a los trabajadores antes de eliminar el área.')
@@ -171,7 +197,7 @@ export function CompanySettingsPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-lg font-semibold text-content">Configuración de empresa</h2>
+          <h2 className="w-full break-words font-display text-lg font-semibold leading-snug text-content">{t('settings')} de empresa</h2>
           <p className="text-[11px] text-muted">
             Perímetro, sub-zona de descanso, faltas y automatizaciones.
           </p>
@@ -206,6 +232,21 @@ export function CompanySettingsPage() {
               <div className="flex items-center justify-between rounded-lg border border-line bg-surface2 px-3 py-2">
                 <span className="text-muted">Límite</span>
                 <span className="font-semibold text-content">{company.workerLimit} trabajadores</span>
+              </div>
+              <div className="flex items-center justify-between rounded-lg border border-line bg-surface2 px-3 py-2">
+                <span className="text-muted">{t('hourlyRate')}</span>
+                <span className="flex items-center gap-2">
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.25"
+                    value={form.hourlyRate ?? 5}
+                    onChange={(event) => patch({ hourlyRate: Number(event.target.value) || 0 })}
+                    className="w-20 px-2 py-1 text-right"
+                    aria-label="Valor por hora"
+                  />
+                  <span className="text-[10px] text-muted">USD</span>
+                </span>
               </div>
               <div className="flex items-center justify-between rounded-lg border border-line bg-surface2 px-3 py-2">
                 <span className="text-muted">Zona horaria</span>
@@ -261,7 +302,7 @@ export function CompanySettingsPage() {
               )}
               {bundle.areas.map((area) => {
                 const count = bundle.members.filter(
-                  (member) => member.areaId === area.id && member.status !== 'terminated_auto',
+                  (member) => member.areaId === area.id && !isTerminatedStatus(member.status),
                 ).length
                 return (
                   <div key={area.id} className="flex items-center gap-2 rounded-xl border border-line bg-surface2 px-3 py-2.5">
@@ -269,9 +310,11 @@ export function CompanySettingsPage() {
                       {area.name.slice(0, 2).toUpperCase()}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-content">{area.name}</p>
+                      <Link to={`/companies/${company.id}/areas/${area.id}`} className="block truncate text-xs font-semibold text-content hover:text-accent-green">
+                        {area.name}
+                      </Link>
                       <p className="text-[10px] text-muted">
-                        {count} {count === 1 ? 'trabajador' : 'trabajadores'}
+                        {count} {count === 1 ? 'trabajador' : 'trabajadores'} · Abrir área para contratar
                       </p>
                     </div>
                     <Button size="icon-sm" variant="ghost" onClick={() => startEditArea(area)} aria-label="Editar área">
@@ -316,16 +359,21 @@ export function CompanySettingsPage() {
               <Toggle
                 checked={form.whatsappEnabled}
                 onChange={(value) => patch({ whatsappEnabled: value })}
-                label="Automatización de WhatsApp"
+                label={t('whatsappAutomation')}
                 description="Alertas de descanso, perímetro e inasistencias."
               />
+              <p className="text-[10px] leading-relaxed text-muted">
+                Al activar o desplegar la automatización verás las casillas editables precargadas con modelos listos.
+              </p>
               <div className="rounded-xl border border-line bg-surface2 px-3 py-2.5 text-[10px] leading-relaxed text-muted">
                 <Users className="mb-1 inline h-3 w-3" /> Máximo configurado:{' '}
                 <span className="font-semibold text-content">{form.absenceLimit}</span> inasistencias.
-                Al superarlo se aplica <span className="font-mono text-content">terminated_auto</span>.
+                Al superarlo se aplica <span className="font-mono text-content">terminated</span>.
               </div>
             </div>
           </Card>
+
+          {form.whatsappEnabled && <WhatsAppAutomationPanel company={company} defaultOpen />}
         </div>
 
         <div className="space-y-4">
@@ -342,6 +390,7 @@ export function CompanySettingsPage() {
               <LocationPicker
                 value={centerValue}
                 radiusM={form.perimeterRadiusM}
+                bathroomCircle={form.bathroom.enabled ? { lat: form.bathroom.lat, lng: form.bathroom.lng, radiusM: form.bathroom.radiusM } : undefined}
                 height={300}
                 onChange={(next) => patch({ centerLat: next.lat, centerLng: next.lng })}
               />
@@ -479,6 +528,51 @@ export function CompanySettingsPage() {
           </Card>
         </div>
       </div>
+
+      <Card className="border-accent-red/30 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-2 text-sm font-semibold text-accent-red">
+              <Trash2 className="h-4 w-4" /> {t('deleteCompany')}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              Borra la empresa, todas sus áreas y desvincula a sus miembros de Mi Camello. Esta acción es permanente.
+            </p>
+          </div>
+          <Button variant="danger" onClick={() => { setDeleteConfirmText(''); setDeleteOpen(true) }}>
+            <Trash2 className="h-4 w-4" />
+            {t('deleteCompany')}
+          </Button>
+        </div>
+      </Card>
+
+      <Modal
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        size="sm"
+        title={t('deleteCompany')}
+        description={`Se eliminará ${company.name}, sus áreas y se desvincularán sus miembros.`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
+              Cancelar
+            </Button>
+            <Button variant="danger" onClick={confirmDeleteCompany} loading={deletingCompany} disabled={deleteConfirmText.trim().toLowerCase() !== company.name.trim().toLowerCase()}>
+              <Trash2 className="h-4 w-4" />
+              Eliminar permanentemente
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-xs leading-relaxed text-muted">
+            Para confirmar, escribe el nombre exacto de la empresa: <span className="font-semibold text-content">{company.name}</span>
+          </p>
+          <Field label="Nombre de la empresa" htmlFor="delete-company-confirm">
+            <Input id="delete-company-confirm" value={deleteConfirmText} onChange={(event) => setDeleteConfirmText(event.target.value)} placeholder={company.name} autoFocus />
+          </Field>
+        </div>
+      </Modal>
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button variant="ghost" onClick={() => { setForm(bundle.settings ?? defaultCompanySettings(company)); setDirty(false) }} disabled={!dirty}>

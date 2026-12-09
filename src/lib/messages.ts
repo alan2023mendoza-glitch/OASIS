@@ -87,7 +87,7 @@ export function buildTerminationMessage(params: {
     area: params.area,
   })
   return {
-    message: `${variant.greeting} ${params.name}: ${body}`,
+    message: `${variant.greeting} ${params.name}: ${body} Tu Certificado Laboral ya fue generado y te lo compartimos adjunto.`,
     variantId: variant.id,
     gender,
   }

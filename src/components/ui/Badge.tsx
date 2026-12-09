@@ -62,6 +62,7 @@ export function CompanyStatusBadge({ status }: { status: CompanyStatus }) {
 const MEMBER_TONES: Record<MemberStatus, Tone> = {
   active: 'green',
   standby: 'amber',
+  terminated: 'red',
   terminated_auto: 'red',
   inactive: 'neutral',
 }
@@ -69,6 +70,7 @@ const MEMBER_TONES: Record<MemberStatus, Tone> = {
 const MEMBER_LABELS: Record<MemberStatus, string> = {
   active: 'Activo',
   standby: 'Stand-by',
+  terminated: 'Despedido',
   terminated_auto: 'Baja automática',
   inactive: 'Inactivo',
 }

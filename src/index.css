@@ -132,7 +132,7 @@
   }
 
   .label {
-    @apply text-[11px] font-semibold uppercase tracking-[0.16em] text-muted;
+    @apply text-[11px] font-semibold uppercase leading-snug tracking-[0.08em] text-muted;
   }
 
   .field {
@@ -188,4 +188,42 @@
   animation: skeleton-pulse 1.6s ease-in-out infinite;
   background: var(--surface-2);
   border-radius: 0.75rem;
+}
+
+/* Transiciones deslizantes horizontales tipo navegación nativa móvil (punto 12). */
+@keyframes oasis-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(34px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes oasis-slide-in-back {
+  from {
+    opacity: 0;
+    transform: translateX(-34px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.page-enter {
+  animation: oasis-slide-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page-enter-back {
+  animation: oasis-slide-in-back 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter,
+  .page-enter-back {
+    animation: none;
+  }
 }

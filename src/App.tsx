@@ -11,7 +11,9 @@ import { CompanyLayout } from './pages/CompanyLayout'
 import { CompanyOverviewPage } from './pages/CompanyOverviewPage'
 import { CompanySettingsPage } from './pages/CompanySettingsPage'
 import { AttendancePage } from './pages/AttendancePage'
+import { AreaPage } from './pages/AreaPage'
 import { DeductionsPage } from './pages/DeductionsPage'
+import { PayrollPage } from './pages/PayrollPage'
 import { TemplatesPage } from './pages/TemplatesPage'
 import { RequestsPage } from './pages/RequestsPage'
 
@@ -85,7 +87,10 @@ export function App() {
             <Route index element={<CompanyOverviewPage />} />
             <Route path="settings" element={<CompanySettingsPage />} />
             <Route path="attendance" element={<AttendancePage />} />
+            <Route path="areas/:areaId" element={<AreaPage />} />
             <Route path="deductions" element={<DeductionsPage />} />
+            <Route path="payroll" element={<PayrollPage />} />
+            <Route path="payments" element={<PayrollPage />} />
             <Route path="templates" element={<TemplatesPage />} />
           </Route>
         </Route>

@@ -28,7 +28,7 @@ import {
   TerminateModal,
 } from './CompanyModals'
 import { memberMetrics } from '../../lib/metrics'
-import { formatMinutes, initials } from '../../lib/utils'
+import { formatMinutes, initials , isTerminatedStatus} from '../../lib/utils'
 import { settleDeduction, verifyCompany } from '../../lib/services'
 import type { Area, Company, Deduction, Member } from '../../lib/types'
 
@@ -37,8 +37,9 @@ interface ActionState {
   member: Member
 }
 
-export function CompanyTree() {
-  const { companies, bundles, loading, getBundle } = useData()
+export function CompanyTree({ companies: companiesProp }: { companies?: Company[] } = {}) {
+  const { companies: allCompanies, bundles, loading, getBundle } = useData()
+  const companies = companiesProp ?? allCompanies
   const { user } = useAuth()
   const toast = useToast()
 
@@ -172,11 +173,11 @@ export function CompanyTree() {
           const expanded = expandedCompanies.has(company.id)
           const companyAreas = bundle.areas
           const activeMembers = bundle.members.filter(
-            (member) => member.status !== 'terminated_auto' && member.areaId,
+            (member) => !isTerminatedStatus(member.status) && member.areaId,
           )
-          const terminated = bundle.members.filter((member) => member.status === 'terminated_auto')
+          const terminated = bundle.members.filter((member) => isTerminatedStatus(member.status))
           const readyCodes = bundle.members.filter(
-            (member) => member.codeStatus === 'ready' && member.status !== 'terminated_auto',
+            (member) => member.codeStatus === 'ready' && !isTerminatedStatus(member.status),
           ).length
 
           return (
@@ -193,7 +194,7 @@ export function CompanyTree() {
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-2">
-                      <span className="truncate font-display text-base font-semibold text-content">
+                      <span className="break-words font-display text-base font-semibold leading-snug text-content">
                         {company.name}
                       </span>
                       <CompanyStatusBadge status={company.status} />
@@ -291,7 +292,7 @@ export function CompanyTree() {
                           company={company}
                           area={area}
                           members={bundle.members.filter(
-                            (member) => member.areaId === area.id && member.status !== 'terminated_auto',
+                            (member) => member.areaId === area.id && !isTerminatedStatus(member.status),
                           )}
                           expanded={expandedAreas.has(area.id)}
                           onToggle={() => toggle(setExpandedAreas, area.id)}
@@ -470,9 +471,15 @@ function AreaBranch({
             {members.length} {members.length === 1 ? 'trabajador' : 'trabajadores'}
           </Badge>
         </button>
+        <Link to={`/companies/${company.id}/areas/${area.id}`}>
+          <Button size="sm" variant="primary">
+            Abrir área
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Button>
+        </Link>
         <Button size="sm" variant="secondary" onClick={onAddMember}>
           <UserPlus className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Agregar</span>
+          <span className="hidden sm:inline">+ Contratar</span>
         </Button>
       </div>
 
@@ -486,7 +493,7 @@ function AreaBranch({
               </p>
               <Button size="sm" className="mt-3" onClick={onAddMember}>
                 <UserPlus className="h-3.5 w-3.5" />
-                Agregar trabajador
+                + Contratar / Agregar personal
               </Button>
             </div>
           ) : (

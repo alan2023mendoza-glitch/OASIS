@@ -67,12 +67,16 @@ service cloud.firestore {
     }
 
     match /companies/{companyId} {
-      allow read: if isCompanyOwner(companyId);
+      // El dueño la ve siempre; cualquier usuario autenticado de Mi Camello puede
+      // buscar empresas activas (búsqueda case-insensitive por nameLowercase).
+      allow read: if isCompanyOwner(companyId)
+        || (signedIn() && resource.data.status == 'active');
       allow create: if isAdmin()
         && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.status == 'standby'
-        && request.resource.data.verification.status == 'pending'
+        && request.resource.data.status in ['active', 'standby']
+        && request.resource.data.verification.status in ['pending', 'verified']
         && request.resource.data.name is string
+        && request.resource.data.nameLowercase is string
         && request.resource.data.contactEmail is string
         && request.resource.data.address is string
         && request.resource.data.timezone is string
@@ -125,6 +129,13 @@ service cloud.firestore {
       allow create, update, delete: if isCompanyOwner(companyId);
     }
 
+    match /companies/{companyId}/payments/{paymentId} {
+      allow read: if isCompanyOwner(companyId)
+        || (resource.data.memberId is string
+          && isMemberSelf(companyId, resource.data.memberId));
+      allow create, update, delete: if isCompanyOwner(companyId);
+    }
+
     match /companies/{companyId}/settings/{settingsId} {
       allow read: if isCompanyOwner(companyId);
       allow create, update, delete: if isCompanyOwner(companyId);
@@ -139,12 +150,17 @@ service cloud.firestore {
       // La solicitud nace sin empresa, área ni código. Solo se completa cuando
       // un administrador agrega el correo dentro de un área.
       allow create: if signedIn()
-        && request.resource.data.status == 'pending_area_match'
-        && request.resource.data.companyId == null
-        && request.resource.data.areaId == null
-        && request.resource.data.code == null
         && request.resource.data.workerEmail is string
-        && emailMatches(request.resource.data.workerEmail);
+        && (
+          // Trabajador: nace pendiente, sin empresa/área/código, con su propio correo.
+          (request.resource.data.status == 'pending_area_match'
+            && request.resource.data.companyId == null
+            && request.resource.data.areaId == null
+            && request.resource.data.code == null
+            && emailMatches(request.resource.data.workerEmail))
+          // Oasis (admin): pre-registro listo al contratar desde un área, ya con código.
+          || (isAdmin() && request.resource.data.status == 'ready')
+        );
 
       allow update: if isAdmin()
         || (emailMatches(resource.data.workerEmail)

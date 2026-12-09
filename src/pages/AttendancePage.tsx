@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   CalendarDays,
   Clock3,
@@ -12,14 +13,26 @@ import {
 import { useCompanyContext } from './CompanyLayout'
 import { useData } from '../context/DataContext'
 import { useToast } from '../context/ToastContext'
+import { useLanguage } from '../context/LanguageContext'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Field, Input, Select, Textarea } from '../components/ui/Field'
 import { Modal } from '../components/ui/Modal'
 import { Badge } from '../components/ui/Badge'
 import { EmptyState } from '../components/ui/EmptyState'
+import { WhatsAppAutomationPanel } from '../components/whatsapp/WhatsAppAutomationPanel'
 import { deleteAttendance, saveAttendance } from '../lib/services'
-import { formatMinutes, humanDateKey, todayKey } from '../lib/utils'
+import {
+  ALPHABET_LETTERS,
+  ALPHABET_RANGES,
+  foldText,
+  formatMinutes,
+  humanDateKey,
+  initials,
+  isTerminatedStatus,
+  matchesAlphabet,
+  todayKey,
+} from '../lib/utils'
 import type { AttendanceKind, AttendanceRecord, AttendanceSource } from '../lib/types'
 
 function minutesBetween(checkIn: string, checkOut: string): number {
@@ -27,8 +40,7 @@ function minutesBetween(checkIn: string, checkOut: string): number {
   const [inH, inM] = checkIn.split(':').map(Number)
   const [outH, outM] = checkOut.split(':').map(Number)
   if ([inH, inM, outH, outM].some((value) => Number.isNaN(value))) return 0
-  const diff = outH * 60 + outM - (inH * 60 + inM)
-  return Math.max(0, diff)
+  return Math.max(0, outH * 60 + outM - (inH * 60 + inM))
 }
 
 function sourceLabel(source: AttendanceSource): string {
@@ -37,17 +49,40 @@ function sourceLabel(source: AttendanceSource): string {
   return 'Manual'
 }
 
+type MetricFilter = 'all' | 'records-today' | 'effective' | 'nonworked' | 'absences'
+
+/** Tabla Ejecutiva por Área con filtros de nombre, abecedario A–Z y estado. Métricas clicables. */
 export function AttendancePage() {
   const { company } = useCompanyContext()
   const { getBundle } = useData()
   const toast = useToast()
+  const { t } = useLanguage()
   const bundle = getBundle(company.id)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tableRef = useRef<HTMLDivElement | null>(null)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<AttendanceRecord | null>(null)
   const [busy, setBusy] = useState(false)
-  const [search, setSearch] = useState('')
-  const [kindFilter, setKindFilter] = useState<'all' | AttendanceKind>('all')
+  const [search, setSearch] = useState(searchParams.get('search') ?? '')
+  const [kindFilter, setKindFilter] = useState<'all' | AttendanceKind>(
+    (searchParams.get('tab') as AttendanceKind | null) === 'absence' || searchParams.get('tab') === 'workday'
+      ? (searchParams.get('tab') as AttendanceKind)
+      : 'all',
+  )
+  const [letter, setLetter] = useState<string>('all')
+  const [metricFilter, setMetricFilter] = useState<MetricFilter>(
+    (searchParams.get('metric') as MetricFilter | null) ?? 'all',
+  )
+
+  useEffect(() => {
+    const metric = searchParams.get('metric')
+    if (metric) setMetricFilter(metric as MetricFilter)
+    const tab = searchParams.get('tab')
+    if (tab === 'absence' || tab === 'workday') setKindFilter(tab)
+    // Solo al montar / cuando cambian los params externos (clics en métricas del resumen).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams])
 
   const [memberId, setMemberId] = useState('')
   const [date, setDate] = useState(todayKey())
@@ -63,30 +98,80 @@ export function AttendancePage() {
   const members = useMemo(
     () =>
       bundle.members
-        .filter((member) => member.status !== 'terminated_auto')
+        .filter((member) => !isTerminatedStatus(member.status))
         .sort((a, b) => a.name.localeCompare(b.name, 'es')),
     [bundle.members],
   )
-
-  const records = useMemo(() => {
-    const term = search.trim().toLowerCase()
-    return bundle.attendance.filter((record) => {
-      if (kindFilter !== 'all' && record.kind !== kindFilter) return false
-      if (!term) return true
-      const member = bundle.members.find((item) => item.id === record.memberId)
-      return (
-        member?.name.toLowerCase().includes(term) ||
-        member?.email.toLowerCase().includes(term) ||
-        record.note?.toLowerCase().includes(term)
-      )
-    })
-  }, [bundle.attendance, bundle.members, kindFilter, search])
 
   const today = todayKey()
   const todayRecords = bundle.attendance.filter((record) => record.date === today)
   const todayEffective = todayRecords.reduce((total, record) => total + record.effectiveMinutes, 0)
   const absences = bundle.attendance.filter((record) => record.kind === 'absence').length
   const totalNonWorked = todayRecords.reduce((total, record) => total + record.nonWorkedMinutes, 0)
+
+  const applyMetric = (metric: MetricFilter) => {
+    setMetricFilter(metric)
+    const params = new URLSearchParams(searchParams)
+    if (metric === 'all') params.delete('metric')
+    else params.set('metric', metric)
+    if (metric === 'absences') {
+      setKindFilter('absence')
+      params.set('tab', 'absence')
+    } else if (metric === 'records-today' || metric === 'effective' || metric === 'nonworked') {
+      setKindFilter('all')
+      params.delete('tab')
+    }
+    setSearchParams(params, { replace: true })
+    requestAnimationFrame(() => tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
+
+  const filtered = useMemo(() => {
+    const term = foldText(search)
+    let list = bundle.attendance.filter((record) => {
+      if (kindFilter !== 'all' && record.kind !== kindFilter) return false
+      if (metricFilter === 'records-today' && record.date !== today) return false
+      if (metricFilter === 'effective' && !(record.date === today && record.kind === 'workday')) return false
+      if (metricFilter === 'nonworked' && !(record.date === today && record.nonWorkedMinutes > 0)) return false
+      if (metricFilter === 'absences' && record.kind !== 'absence') return false
+      const member = bundle.members.find((item) => item.id === record.memberId)
+      if (!matchesAlphabet(member?.name, letter)) return false
+      if (!term) return true
+      return (
+        foldText(member?.name).includes(term) ||
+        foldText(member?.email).includes(term) ||
+        foldText(record.note).includes(term)
+      )
+    })
+    if (metricFilter === 'effective') {
+      list = [...list].sort((a, b) => b.effectiveMinutes - a.effectiveMinutes)
+    }
+    return list
+  }, [bundle.attendance, bundle.members, kindFilter, metricFilter, search, letter, today])
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, AttendanceRecord[]>()
+    for (const record of filtered) {
+      const member = bundle.members.find((item) => item.id === record.memberId)
+      const areaId = record.areaId ?? member?.areaId ?? 'sin-area'
+      const bucket = map.get(areaId) ?? []
+      bucket.push(record)
+      map.set(areaId, bucket)
+    }
+    return [...bundle.areas.filter((area) => map.has(area.id)).map((area) => ({ area, records: map.get(area.id) ?? [] }))]
+      .concat(
+        map.has('sin-area')
+          ? [{ area: { id: 'sin-area', companyId: company.id, name: 'Sin área asignada', createdAt: 0 }, records: map.get('sin-area') ?? [] }]
+          : [],
+      )
+      .concat(
+        [...map.entries()]
+          .filter(([id]) => id !== 'sin-area' && !bundle.areas.some((area) => area.id === id))
+          .map(([id, records]) => ({
+            area: bundle.areas.find((area) => area.id === id) ?? { id, companyId: company.id, name: 'Área', createdAt: 0 },
+            records,
+          })),
+      )
+  }, [bundle.areas, bundle.members, company.id, filtered])
 
   const openCreate = () => {
     setEditing(null)
@@ -145,10 +230,7 @@ export function AttendancePage() {
         source,
         note,
       })
-      toast.success(
-        editing ? 'Registro actualizado' : 'Registro creado',
-        'El trabajador lo verá en modo solo lectura en Mi Camello.',
-      )
+      toast.success(editing ? 'Registro actualizado' : 'Registro creado', 'El trabajador lo verá en modo solo lectura en Mi Camello.')
       setModalOpen(false)
     } catch (error) {
       toast.error('No se pudo guardar', error instanceof Error ? error.message : undefined)
@@ -166,13 +248,26 @@ export function AttendancePage() {
     }
   }
 
+  const metricCards: Array<{
+    id: MetricFilter
+    label: string
+    value: string
+    icon: typeof CalendarDays
+    tone: string
+  }> = [
+    { id: 'records-today', label: t('recordsToday'), value: String(todayRecords.length), icon: CalendarDays, tone: 'text-accent-green' },
+    { id: 'effective', label: t('effectiveToday'), value: formatMinutes(todayEffective), icon: Clock3, tone: 'text-accent-green' },
+    { id: 'nonworked', label: t('notWorked'), value: formatMinutes(totalNonWorked), icon: TimerOff, tone: 'text-accent-red' },
+    { id: 'absences', label: t('absences'), value: String(absences), icon: UserX, tone: 'text-accent-amber' },
+  ]
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-semibold text-content">Asistencia y novedades</h2>
-          <p className="text-[11px] text-muted">
-            Registros manuales o automáticos · el trabajador los ve en solo lectura.
+        <div className="min-w-0 flex-1 basis-full sm:basis-auto">
+          <h2 className="w-full break-words font-display text-lg font-semibold leading-snug text-content">{t('attendance')}</h2>
+          <p className="mt-1 w-full text-[11px] leading-relaxed text-muted">
+            Tabla ejecutiva por área · toca una métrica para filtrar la lista de inmediato.
           </p>
         </div>
         <Button onClick={openCreate} disabled={members.length === 0}>
@@ -181,144 +276,177 @@ export function AttendancePage() {
         </Button>
       </div>
 
+      <WhatsAppAutomationPanel company={company} />
+
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <div className="card p-4">
-          <div className="flex items-center justify-between">
-            <p className="label">Registros hoy</p>
-            <CalendarDays className="h-4 w-4 text-accent-green" />
-          </div>
-          <p className="mt-2 font-display text-xl font-semibold text-content">{todayRecords.length}</p>
-        </div>
-        <div className="card p-4">
-          <div className="flex items-center justify-between">
-            <p className="label">Efectivo hoy</p>
-            <Clock3 className="h-4 w-4 text-accent-green" />
-          </div>
-          <p className="mt-2 font-display text-xl font-semibold text-content">{formatMinutes(todayEffective)}</p>
-        </div>
-        <div className="card p-4">
-          <div className="flex items-center justify-between">
-            <p className="label">No trabajado hoy</p>
-            <TimerOff className="h-4 w-4 text-accent-red" />
-          </div>
-          <p className="mt-2 font-display text-xl font-semibold text-content">{formatMinutes(totalNonWorked)}</p>
-        </div>
-        <div className="card p-4">
-          <div className="flex items-center justify-between">
-            <p className="label">Inasistencias</p>
-            <UserX className="h-4 w-4 text-accent-amber" />
-          </div>
-          <p className="mt-2 font-display text-xl font-semibold text-content">{absences}</p>
-        </div>
+        {metricCards.map((card) => (
+          <button
+            key={card.id}
+            type="button"
+            onClick={() => applyMetric(metricFilter === card.id ? 'all' : card.id)}
+            aria-pressed={metricFilter === card.id}
+            className={
+              metricFilter === card.id
+                ? 'card border-accent-green/50 p-4 text-left ring-2 ring-accent-green/25'
+                : 'card p-4 text-left transition hover:border-accent-green/40'
+            }
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="label">{card.label}</p>
+              <card.icon className={`h-4 w-4 shrink-0 ${card.tone}`} />
+            </div>
+            <p className="mt-2 font-display text-xl font-semibold text-content">{card.value}</p>
+            <p className="text-[10px] text-accent-green">{metricFilter === card.id ? 'Filtro activo — toca para quitar' : 'Toca para ver el detalle'}</p>
+          </button>
+        ))}
       </div>
 
-      <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
-          <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-            <Input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Buscar por trabajador o nota…"
-              className="pl-9"
-            />
-          </div>
-          <div className="flex items-center gap-1 rounded-xl border border-line bg-surface2 p-1">
-            {(['all', 'workday', 'absence'] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setKindFilter(value)}
-                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                  kindFilter === value ? 'bg-surface text-content shadow-soft' : 'text-muted'
-                }`}
-              >
-                {value === 'all' ? 'Todos' : value === 'workday' ? 'Jornadas' : 'Faltas'}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {records.length === 0 ? (
-          <EmptyState
-            icon={<Clock3 className="h-5 w-5" />}
-            title="Sin registros"
-            description="Crea el primer registro de asistencia o inasistencia para esta empresa."
-            className="border-0 bg-transparent"
-            action={
-              members.length > 0 ? (
-                <Button size="sm" onClick={openCreate}>
-                  <Plus className="h-3.5 w-3.5" />
-                  Nuevo registro
-                </Button>
-              ) : (
-                <p className="text-[11px] text-muted">Agrega trabajadores primero.</p>
-              )
-            }
-          />
-        ) : (
-          <>
-            <div className="hidden grid-cols-[1.5fr_0.8fr_0.8fr_0.7fr_0.7fr_0.7fr_0.6fr_auto] gap-2 border-b border-line px-5 py-2 text-[10px] font-semibold uppercase tracking-wider text-muted lg:grid">
-              <span>Trabajador</span>
-              <span>Fecha</span>
-              <span>Entrada / salida</span>
-              <span>Efectivo</span>
-              <span>No trabajado</span>
-              <span>Baño</span>
-              <span>Fuente</span>
-              <span />
-            </div>
-            <div className="divide-line">
-              {records.slice(0, 120).map((record) => {
-                const member = bundle.members.find((item) => item.id === record.memberId)
-                return (
-                  <div
-                    key={record.id}
-                    className="grid gap-2 px-4 py-3 sm:px-5 lg:grid-cols-[1.5fr_0.8fr_0.8fr_0.7fr_0.7fr_0.7fr_0.6fr_auto] lg:items-center"
+      <div ref={tableRef} className="scroll-mt-24">
+        <Card className="overflow-hidden">
+          <div className="space-y-3 border-b border-line px-4 py-3 sm:px-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+                <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t('searchByName')} className="pl-9" />
+              </div>
+              <div className="flex items-center gap-1 rounded-xl border border-line bg-surface2 p-1">
+                {(['all', 'workday', 'absence'] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setKindFilter(value)}
+                    className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${kindFilter === value ? 'bg-surface text-content shadow-soft' : 'text-muted'}`}
                   >
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-content">{member?.name ?? 'Trabajador'}</p>
-                      <p className="truncate text-[10px] text-muted">
-                        {member?.email}
-                        {record.note ? ` · ${record.note}` : ''}
-                      </p>
-                    </div>
-                    <span className="text-[11px] text-content">{humanDateKey(record.date)}</span>
-                    <span className="text-[11px] text-muted">
-                      {record.kind === 'absence'
-                        ? '—'
-                        : `${record.checkIn ?? '—'} / ${record.checkOut ?? '—'}`}
-                    </span>
-                    <span className="text-[11px] font-medium text-accent-green">
-                      {formatMinutes(record.effectiveMinutes)}
-                    </span>
-                    <span className="text-[11px] font-medium text-accent-red">
-                      {formatMinutes(record.nonWorkedMinutes)}
-                    </span>
-                    <span className="text-[11px] font-medium text-accent-amber">
-                      {formatMinutes(record.bathroomMinutes)}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <Badge tone={record.kind === 'absence' ? 'red' : 'green'}>
-                        {record.kind === 'absence' ? 'Falta' : 'Jornada'}
-                      </Badge>
-                      <span className="hidden text-[10px] text-muted xl:inline">{sourceLabel(record.source)}</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <Button size="icon-sm" variant="ghost" onClick={() => openEdit(record)} aria-label="Editar">
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button size="icon-sm" variant="ghost" onClick={() => void remove(record)} aria-label="Eliminar">
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-                )
-              })}
+                    {value === 'all' ? t('all') : value === 'workday' ? t('workdays') : t('faults')}
+                  </button>
+                ))}
+              </div>
             </div>
-          </>
-        )}
-      </Card>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="label mr-1">Abecedario</span>
+              {ALPHABET_RANGES.map((range) => (
+                <button
+                  key={range}
+                  type="button"
+                  onClick={() => setLetter(range)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${letter === range ? 'border-accent-green/50 bg-accent-green/10 text-accent-green' : 'border-line bg-surface2 text-muted hover:text-content'}`}
+                >
+                  {range === 'all' ? 'Todas' : range}
+                </button>
+              ))}
+              <span className="mx-1 h-4 w-px bg-line" />
+              <div className="hide-scrollbar flex max-w-full gap-1 overflow-x-auto pb-0.5">
+                {ALPHABET_LETTERS.map((letterItem) => (
+                  <button
+                    key={letterItem}
+                    type="button"
+                    onClick={() => setLetter(letter === letterItem ? 'all' : letterItem)}
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-[11px] font-bold transition ${letter === letterItem ? 'border-accent-green/50 bg-accent-green/10 text-accent-green' : 'border-line bg-surface2 text-muted hover:text-content'}`}
+                  >
+                    {letterItem}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon={<Clock3 className="h-5 w-5" />}
+              title="Sin registros para estos filtros"
+              description="Ajusta la búsqueda, el abecedario o la pestaña de estado."
+              className="border-0 bg-transparent"
+              action={
+                members.length > 0 ? (
+                  <Button size="sm" onClick={openCreate}>
+                    <Plus className="h-3.5 w-3.5" />
+                    Nuevo registro
+                  </Button>
+                ) : (
+                  <p className="text-[11px] text-muted">Agrega trabajadores primero.</p>
+                )
+              }
+            />
+          ) : (
+            <div className="space-y-5 p-4 sm:p-5">
+              {grouped.map(({ area, records }) => (
+                <section key={area.id}>
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-content">{area.name}</h3>
+                    <Badge tone="neutral">{records.length} registros</Badge>
+                  </div>
+                  <div className="overflow-x-auto rounded-xl border border-line">
+                    <table className="w-full min-w-[720px] text-left text-[11px]">
+                      <thead>
+                        <tr className="border-b border-line bg-surface2 text-[10px] uppercase tracking-wider text-muted">
+                          <th className="px-3 py-2.5 font-semibold">{t('worker')}</th>
+                          <th className="px-3 py-2.5 font-semibold">{t('area')}</th>
+                          <th className="px-3 py-2.5 font-semibold">Fecha</th>
+                          <th className="px-3 py-2.5 font-semibold">{t('entryExit')}</th>
+                          <th className="px-3 py-2.5 font-semibold">{t('effective')}</th>
+                          <th className="px-3 py-2.5 font-semibold">{t('bathroom')}</th>
+                          <th className="px-3 py-2.5 font-semibold">{t('faults')}</th>
+                          <th className="px-3 py-2.5 font-semibold">{t('status')}</th>
+                          <th className="px-3 py-2.5" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line">
+                        {records.slice(0, 120).map((record) => {
+                          const member = bundle.members.find((item) => item.id === record.memberId)
+                          const memberAbsences = bundle.attendance.filter(
+                            (item) => item.memberId === record.memberId && item.kind === 'absence',
+                          ).length
+                          return (
+                            <tr key={record.id} className="transition hover:bg-surface2/60">
+                              <td className="px-3 py-2.5">
+                                <div className="flex items-center gap-2">
+                                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-surface2 text-[9px] font-bold text-content">
+                                    {initials(member?.name ?? '??')}
+                                  </span>
+                                  <span className="min-w-0">
+                                    <span className="block max-w-[180px] truncate font-semibold text-content">{member?.name ?? 'Trabajador'}</span>
+                                    <span className="block max-w-[180px] truncate text-[10px] text-muted">{member?.email ?? ''}</span>
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 text-muted">{area.name}</td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-content">{humanDateKey(record.date)}</td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-muted">
+                                {record.kind === 'absence' ? '—' : `${record.checkIn ?? '—'} / ${record.checkOut ?? '—'}`}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 font-medium text-accent-green">{formatMinutes(record.effectiveMinutes)}</td>
+                              <td className="whitespace-nowrap px-3 py-2.5 font-medium text-accent-amber">{formatMinutes(record.bathroomMinutes)}</td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-muted">
+                                {memberAbsences > 0 ? `${memberAbsences}` : '—'}
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <Badge tone={record.kind === 'absence' ? 'red' : 'green'}>
+                                  {record.kind === 'absence' ? 'Falta' : 'Jornada'}
+                                </Badge>
+                                <span className="block text-[10px] text-muted">{sourceLabel(record.source)}</span>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5">
+                                <div className="flex items-center gap-1">
+                                  <Button size="icon-sm" variant="ghost" onClick={() => openEdit(record)} aria-label="Editar">
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                  </Button>
+                                  <Button size="icon-sm" variant="ghost" onClick={() => void remove(record)} aria-label="Eliminar">
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </Button>
+                                </div>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
 
       <Modal
         open={modalOpen}
@@ -342,9 +470,7 @@ export function AttendancePage() {
             <Field label="Trabajador" htmlFor="att-member">
               <Select id="att-member" value={memberId} onChange={(event) => setMemberId(event.target.value)}>
                 {members.map((member) => (
-                  <option key={member.id} value={member.id}>
-                    {member.name}
-                  </option>
+                  <option key={member.id} value={member.id}>{member.name}</option>
                 ))}
               </Select>
             </Field>
@@ -352,7 +478,6 @@ export function AttendancePage() {
               <Input id="att-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
             </Field>
           </div>
-
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Tipo" htmlFor="att-kind">
               <Select
@@ -361,11 +486,7 @@ export function AttendancePage() {
                 onChange={(event) => {
                   const value = event.target.value as AttendanceKind
                   setKind(value)
-                  if (value === 'absence') {
-                    setEffective('0')
-                    setNonWorked('480')
-                    setBathroom('0')
-                  }
+                  if (value === 'absence') { setEffective('0'); setNonWorked('480'); setBathroom('0') }
                 }}
               >
                 <option value="workday">Jornada de trabajo</option>
@@ -373,91 +494,37 @@ export function AttendancePage() {
               </Select>
             </Field>
             <Field label="Origen" htmlFor="att-source">
-              <Select
-                id="att-source"
-                value={source}
-                onChange={(event) => setSource(event.target.value as AttendanceSource)}
-              >
+              <Select id="att-source" value={source} onChange={(event) => setSource(event.target.value as AttendanceSource)}>
                 <option value="manual">Manual (administrador)</option>
                 <option value="auto">Automático (geocerca)</option>
                 <option value="worker">Mi Camello (trabajador)</option>
               </Select>
             </Field>
           </div>
-
           {kind === 'workday' && (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Entrada" htmlFor="att-in">
-                <Input
-                  id="att-in"
-                  type="time"
-                  value={checkIn}
-                  onChange={(event) => {
-                    setCheckIn(event.target.value)
-                    recomputeEffective(event.target.value, checkOut)
-                  }}
-                />
+                <Input id="att-in" type="time" value={checkIn} onChange={(event) => { setCheckIn(event.target.value); recomputeEffective(event.target.value, checkOut) }} />
               </Field>
               <Field label="Salida" htmlFor="att-out">
-                <Input
-                  id="att-out"
-                  type="time"
-                  value={checkOut}
-                  onChange={(event) => {
-                    setCheckOut(event.target.value)
-                    recomputeEffective(checkIn, event.target.value)
-                  }}
-                />
+                <Input id="att-out" type="time" value={checkOut} onChange={(event) => { setCheckOut(event.target.value); recomputeEffective(checkIn, event.target.value) }} />
               </Field>
             </div>
           )}
-
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Min. efectivos" htmlFor="att-effective">
-              <Input
-                id="att-effective"
-                type="number"
-                min={0}
-                value={effective}
-                onChange={(event) => setEffective(event.target.value)}
-                disabled={kind === 'absence'}
-              />
+              <Input id="att-effective" type="number" min={0} value={effective} onChange={(event) => setEffective(event.target.value)} disabled={kind === 'absence'} />
             </Field>
             <Field label="Min. no trabajados" htmlFor="att-nonworked">
-              <Input
-                id="att-nonworked"
-                type="number"
-                min={0}
-                value={nonWorked}
-                onChange={(event) => setNonWorked(event.target.value)}
-              />
+              <Input id="att-nonworked" type="number" min={0} value={nonWorked} onChange={(event) => setNonWorked(event.target.value)} />
             </Field>
             <Field label="Min. baño / descanso" htmlFor="att-bathroom">
-              <Input
-                id="att-bathroom"
-                type="number"
-                min={0}
-                value={bathroom}
-                onChange={(event) => setBathroom(event.target.value)}
-              />
+              <Input id="att-bathroom" type="number" min={0} value={bathroom} onChange={(event) => setBathroom(event.target.value)} />
             </Field>
           </div>
-
           <Field label="Nota / novedad" hint="opcional" htmlFor="att-note">
-            <Textarea
-              id="att-note"
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              rows={2}
-              placeholder="Ej. pausa por salida de perímetro autorizada"
-            />
+            <Textarea id="att-note" value={note} onChange={(event) => setNote(event.target.value)} rows={2} placeholder="Ej. pausa por salida de perímetro autorizada" />
           </Field>
-
-          <div className="rounded-xl border border-line bg-surface2 px-3.5 py-3 text-[10px] leading-relaxed text-muted">
-            El trabajador verá este registro en modo <span className="font-semibold text-content">solo lectura</span>{' '}
-            dentro de Mi Camello. Las inasistencias registradas aquí no modifican el contador de bajas
-            automáticas; usa la acción “Registrar falta” en la ficha del trabajador para ese flujo.
-          </div>
         </div>
       </Modal>
     </div>
