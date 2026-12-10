@@ -41,12 +41,20 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Mostrar SHA1
+        run: keytool -list -v -keystore android/app/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E 'SHA1:|SHA256:'
+      - name: Mostrar SHA1
+        run: keytool -list -v -keystore android/app/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E 'SHA1:|SHA256:'
       - name: Build web app
         run: npm run build
 
       - name: Sync Capacitor Android
         run: npx cap sync android
 
+      - name: Mostrar SHA1
+        run: keytool -list -v -keystore android/app/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E 'SHA1:|SHA256:'
+      - name: Mostrar SHA1
+        run: keytool -list -v -keystore android/app/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E 'SHA1:|SHA256:'
       - name: Build debug APK
         working-directory: android
         run: |
