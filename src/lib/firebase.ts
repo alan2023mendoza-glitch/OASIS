@@ -51,7 +51,7 @@ export const db: Firestore = (() => {
       }),
     })
   } catch (error) {
-    console.warn('Persistencia offline no disponible, usando cachÃ© en memoria.', error)
+    console.warn('Persistencia offline no disponible, usando cache en memoria.', error)
     return getFirestore(app)
   }
 })()
