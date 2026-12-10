@@ -17,6 +17,7 @@ import { companyMatchesSearch } from '../lib/utils'
 import { useAuth } from '../context/AuthContext'
 import { useData } from '../context/DataContext'
 import { CompanyTree } from '../components/tree/CompanyTree'
+import { InstallBanner } from '../components/pwa/InstallBanner'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
@@ -144,6 +145,8 @@ export function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      <InstallBanner />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {cards.map((card) => (
