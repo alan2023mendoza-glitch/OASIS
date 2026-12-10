@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
 import { Crosshair, Layers, MapPin, Minus, Plus, Search } from 'lucide-react'
 import { googleMapsApiKey } from '../../lib/firebase'
-import { guessTimezone, requestGeolocation } from '../../lib/geo'
+import { guessTimezone, parseLatLngInput, requestGeolocation, resolveMapsInput, reverseGeocode } from '../../lib/geo'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Field'
 import { cn } from '../../lib/utils'
@@ -79,6 +79,8 @@ export function LocationPicker({
   const [error, setError] = useState<string | null>(null)
   const [locating, setLocating] = useState(false)
   const [layer, setLayer] = useState<MapLayer>('standard')
+  const [zoomSignal, setZoomSignal] = useState(0)
+  const focusZoomRef = useRef(18)
   const mapHostRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<google.maps.Map | null>(null)
   const markerRef = useRef<google.maps.Marker | null>(null)
@@ -124,6 +126,35 @@ export function LocationPicker({
       }
     },
     [onChange],
+  )
+
+  const focusPoint = useCallback((lat: number, lng: number, zoom = 18) => {
+    focusZoomRef.current = zoom
+    setZoomSignal((value) => value + 1)
+    if (mapRef.current) {
+      mapRef.current.setCenter({ lat, lng })
+      mapRef.current.setZoom(zoom)
+    }
+  }, [])
+
+  /** Detecta coordenadas decimales/DMS o un enlace de Google Maps, mueve el pin y rellena la dirección. */
+  const applyParsedInput = useCallback(
+    async (raw: string) => {
+      const point = parseLatLngInput(raw) ?? (await resolveMapsInput(raw))
+      if (!point) return false
+      setError(null)
+      setPoint(point.lat, point.lng)
+      focusPoint(point.lat, point.lng, 18)
+      setQuery(`${point.lat.toFixed(6)}, ${point.lng.toFixed(6)}`)
+      const label = await reverseGeocode(point.lat, point.lng)
+      if (label) {
+        // Las coordenadas exactas se conservan; solo se completa calle/sector.
+        setPoint(point.lat, point.lng, { address: label, name: valueRef.current.name || label })
+        setQuery(valueRef.current.name || label)
+      }
+      return true
+    },
+    [focusPoint, setPoint],
   )
 
   useEffect(() => {
@@ -281,13 +312,22 @@ export function LocationPicker({
             ref={searchInputRef}
             value={query}
             onChange={(event) => {
-              setQuery(event.target.value)
-              apply({ name: event.target.value })
+              const raw = event.target.value
+              setQuery(raw)
+              apply({ name: raw })
+              if (parseLatLngInput(raw)) void applyParsedInput(raw)
+            }}
+            onPaste={(event) => {
+              const pasted = event.clipboardData.getData('text')
+              if (parseLatLngInput(pasted)) {
+                event.preventDefault()
+                void applyParsedInput(pasted)
+              }
             }}
             placeholder={
               mode === 'places'
-                ? 'Busca el nombre de tu empresa o dirección…'
-                : 'Nombre de la empresa (referencia) — toca el mapa para fijar el pin'
+                ? 'Nombre, dirección, coordenadas (-2.17, -79.92) o enlace de Google Maps…'
+                : 'Nombre, coordenadas (-2.17 -79.92) o enlace de Google Maps…'
             }
             className="pl-9"
           />
@@ -318,7 +358,7 @@ export function LocationPicker({
             </button>
           ))}
         </div>
-        <span className="text-[10px] text-muted">Pellizca con dos dedos para zoom · arrastra para moverte · toca para fijar la sede</span>
+        <span className="text-[10px] text-muted">Pellizca con dos dedos para zoom · arrastra para moverte · toca para fijar la sede · pega coordenadas o un enlace de Google Maps</span>
       </div>
 
       <div className="relative overflow-hidden rounded-2xl border border-line bg-[#0b0e12]">
@@ -335,6 +375,8 @@ export function LocationPicker({
             radiusM={radiusM}
             bathroomCircle={bathroomCircle}
             layer={layer}
+            zoomSignal={zoomSignal}
+            targetZoom={focusZoomRef.current}
           />
         )}
         <div className="absolute right-3 top-3 flex flex-col gap-1.5">
@@ -397,8 +439,12 @@ export function LocationPicker({
           <Input
             id="address-manual"
             value={value.address}
-            onChange={(event) => apply({ address: event.target.value })}
-            placeholder="Ej. Av. Amazonas N34-120, Quito"
+            onChange={(event) => {
+              const raw = event.target.value
+              apply({ address: raw })
+              if (parseLatLngInput(raw)) void applyParsedInput(raw)
+            }}
+            placeholder="Dirección, coordenadas (-2.17, -79.92) o enlace de Google Maps"
           />
         </div>
       )}
@@ -437,6 +483,13 @@ function tileUrl(layer: MapLayer, z: number, x: number, y: number): string {
   return `https://tile.openstreetmap.org/${z}/${wrapX}/${y}.png`
 }
 
+/** Etiquetas/nombres para el híbrido: Esri Reference (público, sin API key). */
+function labelTileUrl(z: number, x: number, y: number): string {
+  const n = 2 ** z
+  const wrapX = ((x % n) + n) % n
+  return `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${wrapX}`
+}
+
 function SlippyMap({
   lat,
   lng,
@@ -447,6 +500,8 @@ function SlippyMap({
   radiusM,
   bathroomCircle,
   layer,
+  zoomSignal,
+  targetZoom,
 }: {
   lat: number
   lng: number
@@ -457,6 +512,8 @@ function SlippyMap({
   radiusM?: number
   bathroomCircle?: { lat: number; lng: number; radiusM: number }
   layer: MapLayer
+  zoomSignal: number
+  targetZoom: number
 }) {
   const [zoom, setZoom] = useState(16)
   const [center, setCenter] = useState({ lat, lng })
@@ -472,6 +529,10 @@ function SlippyMap({
   useEffect(() => {
     setCenter({ lat, lng })
   }, [lat, lng])
+
+  useEffect(() => {
+    if (zoomSignal > 0) setZoom(Math.min(19, Math.max(3, Math.round(targetZoom))))
+  }, [zoomSignal, targetZoom])
 
   const clampZoom = (value: number) => Math.min(19, Math.max(3, Math.round(value)))
 
@@ -594,7 +655,7 @@ function SlippyMap({
         tiles.map((tile) => (
           <img
             key={`label-${tile.key}`}
-            src={`https://a.basemaps.cartocdn.com/light_only_labels/${zoom}/${((tile.tx % 2 ** zoom) + 2 ** zoom) % 2 ** zoom}/${tile.ty}.png`}
+            src={labelTileUrl(zoom, tile.tx, tile.ty)}
             alt=""
             draggable={false}
             className="pointer-events-none absolute left-1/2 top-1/2 h-[256px] w-[256px] max-w-none opacity-90"
