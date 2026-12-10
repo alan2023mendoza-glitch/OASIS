@@ -32,6 +32,7 @@ import { openWhatsApp } from '../../lib/whatsapp'
 import { formatMoney, formatMinutes , isTerminatedStatus} from '../../lib/utils'
 import type {
   Area,
+  CodeRequest,
   Company,
   CompanySettings,
   Deduction,
@@ -148,9 +149,27 @@ export function AddMemberModal({
   const [areaId, setAreaId] = useState(defaultAreaId ?? '')
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
+  const [issued, setIssued] = useState<{
+    code: string
+    name: string
+    email: string
+    linked: number
+  } | null>(null)
+  const [copied, setCopied] = useState(false)
 
   const workerCount = bundle.members.filter((member) => !isTerminatedStatus(member.status)).length
-  const matches = useMemo(() => pendingForEmail(email), [email, pendingForEmail])
+  const matches = useMemo(() => {
+    const normalized = email.trim().toLowerCase()
+    if (!normalized) return [] as CodeRequest[]
+    const merged = new Map<string, CodeRequest>()
+    ;[...bundle.codeRequests, ...pendingForEmail(email)].forEach((request) => {
+      if (request.status !== 'pending_area_match' && request.status !== 'held') return
+      const requestMail = (request.workerEmail ?? request.email ?? '').trim().toLowerCase()
+      if (requestMail !== normalized) return
+      merged.set(request.id, request)
+    })
+    return [...merged.values()]
+  }, [email, bundle.codeRequests, pendingForEmail])
 
   useEffect(() => {
     if (open) {
@@ -165,6 +184,8 @@ export function AddMemberModal({
       setGender('neutro')
       setAreaId(defaultAreaId ?? areas[0]?.id ?? '')
       setNotes('')
+      setIssued(null)
+      setCopied(false)
     }
   }, [open, defaultAreaId, areas])
 
@@ -209,24 +230,47 @@ export function AddMemberModal({
         gender,
         areaId,
         notes,
+        workerUid: matches.find((request) => request.workerUid)?.workerUid ?? null,
       })
+      const code = member.accessCode ?? member.code ?? ''
+      if (matches.length > 0) {
+        toast.success('¡Solicitud de Mi Camello detectada!', `Se vinculó la solicitud de ${matches[0].workerName ?? matches[0].workerEmail}.`)
+      }
+      if (code) {
+        setIssued({
+          code,
+          name: member.name,
+          email: member.email,
+          linked: matches.length,
+        })
+        toast.success(
+          'Código de acceso emitido',
+          `Código ${code} generado y vinculado a ${member.email}.`,
+        )
+        return
+      }
       toast.success(
         'Trabajador agregado',
         company.status === 'active'
-          ? `Código ${member.code ?? ''} generado y vinculado a ${member.email}.`
+          ? `Código ${code} generado y vinculado a ${member.email}.`
           : 'Empresa en stand-by: el código queda retenido hasta la verificación.',
       )
-      if (matches.length > 0) {
-        toast.success(
-          'Solicitud vinculada',
-          `Se cruzó automáticamente ${matches.length} solicitud(es) pendiente(s) de Mi Camello.`,
-        )
-      }
       onClose()
     } catch (error) {
       toast.error('No se pudo agregar', error instanceof Error ? error.message : undefined)
     } finally {
       setBusy(false)
+    }
+  }
+
+  const copyIssuedCode = async () => {
+    if (!issued) return
+    try {
+      await navigator.clipboard.writeText(issued.code)
+      setCopied(true)
+      toast.success('Código copiado', issued.code)
+    } catch {
+      toast.error('No se pudo copiar', 'Selecciona el código manualmente.')
     }
   }
 
@@ -237,19 +281,49 @@ export function AddMemberModal({
       title="Agregar trabajador"
       description="Al guardar, Oasis cruza el correo con las solicitudes pendientes de Mi Camello y emite un código de un solo uso."
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button onClick={submit} loading={busy} disabled={areas.length === 0}>
-            <UserPlus className="h-4 w-4" />
-            Agregar y emitir código
-          </Button>
-        </>
+        issued ? (
+          <Button onClick={onClose}>Listo</Button>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button onClick={submit} loading={busy} disabled={areas.length === 0}>
+              <UserPlus className="h-4 w-4" />
+              Agregar y emitir código
+            </Button>
+          </>
+        )
       }
     >
       <div className="space-y-4">
-        {areas.length === 0 ? (
+        {issued ? (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-accent-green/40 bg-accent-green/10 p-5 text-center">
+              <CheckCircle2 className="mx-auto h-8 w-8 text-accent-green" />
+              <p className="mt-2 text-sm font-semibold text-content">Código de acceso emitido</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                {issued.name} · {issued.email}
+              </p>
+              <p className="mt-4 font-mono text-4xl font-bold tracking-[0.35em] text-accent-green">
+                {issued.code}
+              </p>
+              <Button variant="secondary" size="sm" className="mt-4" onClick={copyIssuedCode}>
+                {copied ? 'Copiado' : 'Copiar código'}
+              </Button>
+            </div>
+            {issued.linked > 0 && (
+              <p className="rounded-xl border border-accent-green/30 bg-accent-green/5 px-3.5 py-3 text-[11px] leading-relaxed text-accent-green">
+                ¡Solicitud de Mi Camello detectada! Se vinculó {issued.linked} solicitud(es) y la
+                clave quedó disponible al instante para el trabajador.
+              </p>
+            )}
+            <p className="text-[11px] leading-relaxed text-muted">
+              La solicitud ya quedó en estado <span className="font-semibold text-content">ready</span>{' '}
+              con este código en la colección raíz y en la subcolección de la empresa.
+            </p>
+          </div>
+        ) : areas.length === 0 ? (
           <div className="rounded-xl border border-accent-amber/25 bg-accent-amber/5 px-3.5 py-3 text-xs text-muted">
             Primero crea un área para esta empresa.
           </div>
@@ -302,10 +376,14 @@ export function AddMemberModal({
                 }
               >
                 {matches.length > 0 ? (
-                  <span className="flex items-center gap-2">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Solicitud encontrada en Mi Camello ({matches[0].workerName ?? matches[0].workerEmail}).
-                    Se marcará lista para entrega automática al guardar.
+                  <span className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      <span className="block font-semibold">¡Solicitud de Mi Camello detectada!</span>
+                      {matches[0].workerName ?? matches[0].workerEmail} · se vinculará su cuenta
+                      (UID {matches[0].workerUid ?? 'pendiente'}), se creará su membresía y se emitirá
+                      un código de 6 caracteres al guardar.
+                    </span>
                   </span>
                 ) : (
                   <span>

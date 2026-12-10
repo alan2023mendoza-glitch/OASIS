@@ -89,6 +89,12 @@ export interface BathroomZone {
   radiusM: number
   paymentPercent: number
   maxMinutes: number
+  /** Modo de geocerca de la sub-zona: radio o polígono exacto. */
+  geofenceMode?: GeofenceMode
+  /** Vértices de la sub-zona de baño/descanso. */
+  geofencePolygon?: GeoPoint[]
+  /** Orientación del polígono de la sub-zona en grados (0–360). */
+  geofenceRotation?: number
 }
 
 export interface CompanySettings {
@@ -152,6 +158,10 @@ export interface Member {
   hourlyRate?: number
   /** Nombre del archivo de CV con el que se creó/importó el expediente. */
   cvFileName?: string
+  /** UID de Firebase del trabajador en Mi Camello, si su solicitud fue vinculada. */
+  workerUid?: string | null
+  /** Código de acceso de 6 caracteres entregado al trabajador (cruce con Mi Camello). */
+  accessCode?: string | null
   gender: MemberGender
   status: MemberStatus
   code?: string | null
@@ -222,19 +232,28 @@ export interface Deduction {
 export interface CodeRequest {
   id: string
   workerEmail: string
+  /** Correo alternativo usado por algunas versiones de Mi Camello. */
+  email?: string | null
   workerName?: string
   workerUid?: string | null
   workerPhone?: string | null
   status: CodeStatus
   companyId?: string | null
+  /** Nombre de la empresa en minúsculas: segunda clave de cruce desde Mi Camello. */
+  companyNameLower?: string | null
+  companyName?: string | null
   areaId?: string | null
   memberId?: string | null
   areaHint?: string | null
   code?: string | null
+  /** Código de acceso de 6 caracteres (alias de `code` para Mi Camello). */
+  accessCode?: string | null
   source?: 'worker_request' | 'oasis_preregistration'
   createdAt: number
   readyAt?: number | null
   usedAt?: number | null
+  /** Ruta interna desde la que se leyó la solicitud. No se persiste en Firestore. */
+  _requestPath?: 'root' | 'subcollection'
 }
 
 export interface WhatsAppTemplate {
@@ -276,6 +295,8 @@ export interface CompanyBundle {
   deductions: Deduction[]
   templates: WhatsAppTemplate[]
   payments: PayrollRecord[]
+  /** Solicitudes de clave de Mi Camello para esta empresa (raíz + subcolección). */
+  codeRequests: CodeRequest[]
 }
 
 export interface MemberMetrics {

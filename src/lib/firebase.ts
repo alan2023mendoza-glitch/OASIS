@@ -10,8 +10,8 @@ import {
 
 const env = import.meta.env
 
-// Valores reales leídos de android/app/google-services.json (proyecto mi-camello-d30c0).
-// Son la configuración por defecto: la app NUNCA cae en modo demo/bloqueado por falta
+// Valores reales leÃ­dos de android/app/google-services.json (proyecto mi-camello-d30c0).
+// Son la configuraciÃ³n por defecto: la app NUNCA cae en modo demo/bloqueado por falta
 // de .env, ni en GitHub Actions ni en el APK. Las variables VITE_* solo sobrescriben.
 export const GOOGLE_SERVICES_DEFAULTS = {
   projectId: 'mi-camello-d30c0',
@@ -33,7 +33,7 @@ export const firebaseConfig = {
   appId: env.VITE_FIREBASE_APP_ID || GOOGLE_SERVICES_DEFAULTS.appId,
 }
 
-// Siempre configurado: los defaults reales de google-services.json están en código.
+// Siempre configurado: los defaults reales de google-services.json estÃ¡n en cÃ³digo.
 export const firebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId)
 export const googleMapsApiKey = (env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) ?? ''
 
@@ -51,12 +51,41 @@ export const db: Firestore = (() => {
       }),
     })
   } catch (error) {
-    console.warn('Persistencia offline no disponible, usando caché en memoria.', error)
+    console.warn('Persistencia offline no disponible, usando cachÃ© en memoria.', error)
     return getFirestore(app)
   }
 })()
 
 export const googleProvider = new GoogleAuthProvider()
 googleProvider.setCustomParameters({ prompt: 'select_account' })
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+/**
+ * Limpia recursivamente los datos antes de escribir en Firestore.
+ * Firestore rechaza `undefined` ("Unsupported field value: undefined"), asÃ­ que
+ * cualquier `undefined` se convierte en `null` (o en `""` para strings declarados).
+ * Respeta Timestamp, GeoPoint, FieldValue, Date y demÃ¡s instancias de clase.
+ */
+export function cleanFirestoreData<T>(value: T): T {
+  if (value === undefined) return null as unknown as T
+  if (value === null) return value
+  if (typeof value === 'number' && !Number.isFinite(value)) return null as unknown as T
+  if (Array.isArray(value)) {
+    return value.map((item) => (item === undefined ? null : cleanFirestoreData(item))) as unknown as T
+  }
+  if (isPlainObject(value)) {
+    const result: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(value)) {
+      result[key] = entry === undefined ? null : cleanFirestoreData(entry)
+    }
+    return result as T
+  }
+  return value
+}
 
 export { app }

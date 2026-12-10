@@ -127,15 +127,135 @@ export function watchPendingCodeRequests(callback: (requests: CodeRequest[]) => 
     return subscribeDemo('code_requests', emit)
   }
 
-  const q = query(collection(db, 'code_requests'), where('status', '==', 'pending_area_match'))
+  const q = query(
+    collection(db, 'code_requests'),
+    where('status', 'in', ['pending_area_match', 'held']),
+  )
   return onSnapshot(
     q,
-    (snapshot) => callback(mapDocs<CodeRequest>(snapshot.docs)),
+    (snapshot) =>
+      callback(
+        mapDocs<CodeRequest>(snapshot.docs).map((request) => ({
+          ...request,
+          _requestPath: 'root',
+        })),
+      ),
     (error) => {
       console.error('No se pudieron escuchar las solicitudes de código', error)
       callback([])
     },
   )
+}
+
+function isPendingRequestStatus(status: CodeRequest['status']): boolean {
+  return status === 'pending_area_match' || status === 'held'
+}
+
+/**
+ * Escucha en tiempo real las solicitudes de clave de Mi Camello para una empresa en
+ * las dos rutas posibles: la colección raíz `code_requests` (por `companyId` y por
+ * `companyNameLower`) y la subcolección `companies/{companyId}/code_requests`.
+ */
+export function watchCompanyCodeRequests(
+  companyId: string,
+  companyNameLower: string,
+  callback: (requests: CodeRequest[]) => void,
+): Unsubscribe {
+  if (isDemoSession()) {
+    const emit = () => {
+      const items = demoAll<CodeRequest>('code_requests')
+        .filter(
+          (request) =>
+            request.companyId === companyId ||
+            (request.companyNameLower ?? '') === companyNameLower,
+        )
+        .filter((request) => isPendingRequestStatus(request.status))
+        .map((request) => ({ ...request, _requestPath: 'root' as const }))
+        .sort((a, b) => b.createdAt - a.createdAt)
+      callback(items)
+    }
+    emit()
+    return subscribeDemo('code_requests', emit)
+  }
+
+  const sources: Record<'root' | 'name' | 'sub', CodeRequest[]> = {
+    root: [],
+    name: [],
+    sub: [],
+  }
+
+  const emit = () => {
+    const merged = new Map<string, CodeRequest>()
+    ;[...sources.root, ...sources.name, ...sources.sub].forEach((request) => {
+      merged.set(request.id, request)
+    })
+    callback(
+      [...merged.values()]
+        .filter((request) => isPendingRequestStatus(request.status))
+        .sort((a, b) => b.createdAt - a.createdAt),
+    )
+  }
+
+  const unsubscribes: FsUnsubscribe[] = []
+
+  unsubscribes.push(
+    onSnapshot(
+      query(collection(db, 'code_requests'), where('companyId', '==', companyId)),
+      (snapshot) => {
+        sources.root = mapDocs<CodeRequest>(snapshot.docs).map((request) => ({
+          ...request,
+          _requestPath: 'root',
+        }))
+        emit()
+      },
+      (error) => {
+        console.error('No se pudieron escuchar las solicitudes por companyId', error)
+        sources.root = []
+        emit()
+      },
+    ),
+  )
+
+  const normalizedName = companyNameLower.trim().toLowerCase()
+  if (normalizedName) {
+    unsubscribes.push(
+      onSnapshot(
+        query(collection(db, 'code_requests'), where('companyNameLower', '==', normalizedName)),
+        (snapshot) => {
+          sources.name = mapDocs<CodeRequest>(snapshot.docs).map((request) => ({
+            ...request,
+            _requestPath: 'root',
+          }))
+          emit()
+        },
+        (error) => {
+          console.error('No se pudieron escuchar las solicitudes por companyNameLower', error)
+          sources.name = []
+          emit()
+        },
+      ),
+    )
+  }
+
+  unsubscribes.push(
+    onSnapshot(
+      collection(db, 'companies', companyId, 'code_requests'),
+      (snapshot) => {
+        sources.sub = mapDocs<CodeRequest>(snapshot.docs).map((request) => ({
+          ...request,
+          _requestPath: 'subcollection',
+        }))
+        emit()
+      },
+      (error) => {
+        console.error('No se pudieron escuchar las solicitudes de la subcolección', error)
+        sources.sub = []
+        emit()
+      },
+    ),
+  )
+
+  return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
 }
 
 export type { Area, AttendanceRecord, CodeRequest, Company, CompanySettings, Deduction, Member, PayrollRecord, WhatsAppTemplate }

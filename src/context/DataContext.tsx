@@ -4,16 +4,19 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
 import { useAuth } from './AuthContext'
 import {
   watchCompanies,
+  watchCompanyCodeRequests,
   watchCompanySub,
   watchPendingCodeRequests,
   type Unsubscribe,
 } from '../lib/dataSource'
+import { autoDeliverPreRegisteredCodes } from '../lib/services'
 import {
   sortByCreatedDesc,
   sortByName,
@@ -48,6 +51,7 @@ const EMPTY_BUNDLE: CompanyBundle = {
   deductions: [],
   templates: [],
   payments: [],
+  codeRequests: [],
 }
 
 const DataContext = createContext<DataContextValue | null>(null)
@@ -102,7 +106,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [],
   )
 
-  const companyKey = companies.map((company) => company.id).join('|')
+  const companyKey = companies
+    .map((company) => `${company.id}:${company.nameLowercase ?? company.name.toLowerCase()}`)
+    .join('|')
 
   useEffect(() => {
     if (!user || companies.length === 0) return
@@ -136,12 +142,40 @@ export function DataProvider({ children }: { children: ReactNode }) {
         watchCompanySub<PayrollRecord>(id, 'payments', (items) =>
           patchBundle(id, { payments: items }),
         ),
+        watchCompanyCodeRequests(
+          id,
+          company.nameLowercase ?? company.name.toLowerCase(),
+          (items) => patchBundle(id, { codeRequests: items }),
+        ),
       )
     })
 
     return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyKey, user, patchBundle])
+
+  const autoDeliveringRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    if (!user || companies.length === 0) return
+    companies.forEach((company) => {
+      const bundle = bundles[company.id]
+      if (!bundle) return
+      const merged = new Map<string, CodeRequest>()
+      bundle.codeRequests.forEach((request) => merged.set(request.id, request))
+      pendingRequests.forEach((request) => {
+        if (request.companyId && request.companyId !== company.id) return
+        merged.set(request.id, request)
+      })
+      if (merged.size === 0) return
+      void autoDeliverPreRegisteredCodes(
+        company,
+        bundle.members,
+        [...merged.values()],
+        autoDeliveringRef.current,
+      )
+    })
+  }, [companies, bundles, pendingRequests, user])
 
   const getBundle = useCallback(
     (companyId: string): CompanyBundle => bundles[companyId] ?? EMPTY_BUNDLE,

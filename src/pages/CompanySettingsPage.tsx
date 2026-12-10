@@ -89,7 +89,7 @@ export function CompanySettingsPage() {
 
   const deleteNameMatches =
     deleteConfirmText.trim().toLowerCase() === company.name.trim().toLowerCase()
-  const deleteArmed = deleteNameMatches || deleteSafety
+  const deleteArmed = deleteNameMatches && deleteSafety
 
   const patch = (next: Partial<CompanySettings>) => {
     setForm((current) => ({ ...current, ...next }))
@@ -122,6 +122,11 @@ export function CompanySettingsPage() {
     }),
     [company.timezone, form.bathroom.lat, form.bathroom.lng],
   )
+
+  const bathroomPolygon = form.bathroom.geofencePolygon ?? []
+  const bathroomPolygonMode = form.bathroom.geofenceMode === 'polygon'
+  const bathroomPolygonClosed = bathroomPolygon.length >= 3
+  const bathroomRotation = form.bathroom.geofenceRotation ?? 0
 
   const save = async () => {
     setSaving(true)
@@ -184,7 +189,7 @@ export function CompanySettingsPage() {
     if (!deleteArmed) {
       toast.error(
         'Confirmación requerida',
-        'Escribe el nombre exacto de la empresa o marca la casilla de seguridad.',
+        'Escribe el nombre exacto de la empresa y marca la casilla de seguridad.',
       )
       return
     }
@@ -507,8 +512,18 @@ export function CompanySettingsPage() {
               <div className={form.bathroom.enabled ? 'space-y-4' : 'space-y-4 opacity-60'}>
                 <LocationPicker
                   value={bathroomValue}
-                  radiusM={form.bathroom.radiusM}
+                  radiusM={bathroomPolygonMode ? undefined : form.bathroom.radiusM}
                   height={240}
+                  polygon={bathroomPolygon}
+                  polygonMode={bathroomPolygonMode}
+                  polygonClosed={bathroomPolygonClosed}
+                  onPolygonModeChange={(enabled) =>
+                    patchBathroom({ geofenceMode: enabled ? 'polygon' : 'radius' })
+                  }
+                  onPolygonChange={(next) => patchBathroom({ geofencePolygon: next })}
+                  onPolygonClosedChange={() => undefined}
+                  rotation={bathroomRotation}
+                  onRotationChange={(value) => patchBathroom({ geofenceRotation: value })}
                   onChange={(next) => patchBathroom({ lat: next.lat, lng: next.lng })}
                 />
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -523,7 +538,7 @@ export function CompanySettingsPage() {
                       max={200}
                       step={1}
                       value={form.bathroom.radiusM}
-                      disabled={!form.bathroom.enabled}
+                      disabled={!form.bathroom.enabled || bathroomPolygonMode}
                       onChange={(event) => patchBathroom({ radiusM: Number(event.target.value) })}
                       className="mt-2 w-full"
                     />
@@ -670,12 +685,12 @@ export function CompanySettingsPage() {
               className="mt-0.5 h-4 w-4 shrink-0 accent-[#10B981]"
             />
             <span className="text-[11px] leading-relaxed text-muted">
-              Entiendo que esta acción elimina la empresa y sus datos para siempre. (Alternativa a
-              escribir el nombre.)
+              Confirmo que entiendo que esta acción elimina la empresa y todos sus datos para
+              siempre. Es obligatorio junto con el nombre exacto.
             </span>
           </label>
           <p className="text-[10px] leading-relaxed text-muted">
-            El botón rojo se habilita al escribir el nombre exacto o marcar la casilla de
+            El botón rojo se habilita al escribir el nombre exacto y marcar la casilla de
             seguridad. Cancelar es la opción segura por defecto.
           </p>
         </div>
