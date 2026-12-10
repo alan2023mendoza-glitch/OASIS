@@ -52,7 +52,7 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
   )
 
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-canvas backdrop-blur-xl">
+    <header className="safe-top sticky top-0 z-30 border-b border-line bg-canvas backdrop-blur-xl">
       <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:h-[72px] lg:px-8">
         <button
           type="button"

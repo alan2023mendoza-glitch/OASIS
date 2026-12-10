@@ -51,7 +51,7 @@ export function Sidebar({
       />
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-[286px] flex-col border-r border-line bg-surface shadow-panel transition-transform duration-300',
+          'safe-top safe-bottom fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col border-r border-line bg-surface shadow-panel transition-transform duration-300',
           open ? 'translate-x-0' : '-translate-x-full',
         )}
       >

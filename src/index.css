@@ -34,6 +34,7 @@
   html {
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+    font-size: clamp(15px, 0.3vw + 14.3px, 16px);
   }
 
   html,
@@ -42,8 +43,13 @@
     min-height: 100%;
   }
 
+  #root {
+    min-height: 100dvh;
+  }
+
   body {
     @apply bg-canvas font-sans text-content antialiased;
+    overflow-x: hidden;
     background-image:
       radial-gradient(1100px 560px at 85% -10%, rgba(16, 185, 129, 0.07), transparent 62%),
       radial-gradient(900px 520px at 5% 108%, rgba(217, 119, 6, 0.05), transparent 60%);
@@ -171,6 +177,19 @@
       linear-gradient(90deg, var(--border) 1px, transparent 1px);
     background-size: 36px 36px;
     mask-image: radial-gradient(circle at center, black 30%, transparent 78%);
+  }
+
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .safe-top {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
   }
 }
 

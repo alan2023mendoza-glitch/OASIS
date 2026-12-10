@@ -21,11 +21,11 @@ export function AppShell() {
   }, [location.pathname])
 
   return (
-    <div className="min-h-screen bg-canvas">
+    <div className="min-h-[100dvh] bg-canvas">
       <Sidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
-      <div className={cn('transition-[padding] duration-300', menuOpen ? 'lg:pl-[286px]' : 'lg:pl-0')}>
+      <div className={cn('transition-[padding] duration-300', menuOpen ? 'lg:pl-[260px]' : 'lg:pl-0')}>
         <Topbar onOpenMenu={() => setMenuOpen((value) => !value)} />
-        <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main className="mx-auto w-full max-w-7xl px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-6 sm:px-6 lg:px-8 lg:py-8">
           <div key={location.pathname} className={goingBackRef.current ? 'page-enter-back' : 'page-enter'}>
             <Outlet />
           </div>

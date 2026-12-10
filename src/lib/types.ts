@@ -74,6 +74,8 @@ export interface Company {
   geofenceMode?: GeofenceMode
   /** Vértices del polígono de la sede (mínimo 3 cuando el modo es polygon). */
   geofencePolygon?: GeoPoint[]
+  /** Orientación del cuadro/polígono en grados (0–360) respecto al norte. */
+  geofenceRotation?: number
   createdAt: number
   updatedAt?: number
   activatedAt?: number | null

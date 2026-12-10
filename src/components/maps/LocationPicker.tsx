@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
-import { Check, Crosshair, Layers, MapPin, Minus, Pentagon, Plus, Search, Undo2, X } from 'lucide-react'
+import { Building2, Check, Crosshair, Layers, MapPin, Minus, Pentagon, Plus, RotateCw, Search, Undo2, X } from 'lucide-react'
 import { googleMapsApiKey } from '../../lib/firebase'
-import { polygonAreaM2 } from '../../lib/geofence'
+import {
+  detectBuildingFootprint,
+  normalizeDegrees,
+  polygonAreaM2,
+  polygonCentroid,
+  polygonFootprintM,
+  rectanglePolygon,
+  rotatePolygon,
+} from '../../lib/geofence'
 import { guessTimezone, parseLatLngInput, requestGeolocation, resolveMapsInput, reverseGeocode } from '../../lib/geo'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Field'
@@ -73,6 +81,8 @@ export function LocationPicker({
   onPolygonModeChange,
   onPolygonChange,
   onPolygonClosedChange,
+  rotation,
+  onRotationChange,
 }: {
   value: LocationValue
   onChange: (next: LocationValue) => void
@@ -89,6 +99,9 @@ export function LocationPicker({
   onPolygonModeChange?: (enabled: boolean) => void
   onPolygonChange?: (next: GeoPoint[]) => void
   onPolygonClosedChange?: (closed: boolean) => void
+  /** Orientación guardada del cuadro/polígono (0–360°). */
+  rotation?: number
+  onRotationChange?: (value: number) => void
 }) {
   const [mode, setMode] = useState<'loading' | 'places' | 'fallback'>(
     googleMapsApiKey ? 'loading' : 'fallback',
@@ -124,6 +137,40 @@ export function LocationPicker({
   polygonClosedRef.current = !!polygonClosed
   const onPolygonChangeRef = useRef(onPolygonChange)
   onPolygonChangeRef.current = onPolygonChange
+  const onPolygonClosedChangeRef = useRef(onPolygonClosedChange)
+  onPolygonClosedChangeRef.current = onPolygonClosedChange
+  const onPolygonModeChangeRef = useRef(onPolygonModeChange)
+  onPolygonModeChangeRef.current = onPolygonModeChange
+  const onRotationChangeRef = useRef(onRotationChange)
+  onRotationChangeRef.current = onRotationChange
+
+  const [rotationState, setRotationState] = useState(() => normalizeDegrees(rotation ?? 0))
+  const rotationRef = useRef(rotationState)
+  rotationRef.current = rotationState
+  const [detecting, setDetecting] = useState(false)
+  const [detectMode, setDetectMode] = useState(false)
+  const detectModeRef = useRef(false)
+  detectModeRef.current = detectMode
+  const [detectInfo, setDetectInfo] = useState<string | null>(null)
+  const dialRef = useRef<HTMLDivElement | null>(null)
+  const [boxWidth, setBoxWidth] = useState(12)
+  const [boxLength, setBoxLength] = useState(15)
+
+  useEffect(() => {
+    if (typeof rotation === 'number' && Number.isFinite(rotation)) {
+      const next = normalizeDegrees(rotation)
+      setRotationState(next)
+      rotationRef.current = next
+    }
+  }, [rotation])
+
+  useEffect(() => {
+    const footprint = polygonFootprintM(polygon ?? [], rotationState)
+    if (footprint.widthM > 0 && footprint.lengthM > 0) {
+      setBoxWidth(Math.round(footprint.widthM))
+      setBoxLength(Math.round(footprint.lengthM))
+    }
+  }, [polygon, rotationState])
 
   const addPolygonVertex = useCallback((lat: number, lng: number) => {
     if (polygonClosedRef.current) return
@@ -199,6 +246,74 @@ export function LocationPicker({
     [focusPoint, setPoint],
   )
 
+  const applyRotation = useCallback((nextValue: number) => {
+    const next = normalizeDegrees(nextValue)
+    const delta = ((next - rotationRef.current + 540) % 360) - 180
+    const points = polygonDataRef.current
+    if (points.length >= 3 && Math.abs(delta) > 1e-6) {
+      onPolygonChangeRef.current?.(rotatePolygon(points, polygonCentroid(points), delta))
+    }
+    rotationRef.current = next
+    setRotationState(next)
+    onRotationChangeRef.current?.(next)
+  }, [])
+
+  const rebuildBox = useCallback((widthM: number, lengthM: number) => {
+    const points = polygonDataRef.current
+    const center =
+      points.length >= 3
+        ? polygonCentroid(points)
+        : {
+            lat: valueRef.current.lat || DEFAULT_CENTER.lat,
+            lng: valueRef.current.lng || DEFAULT_CENTER.lng,
+          }
+    onPolygonChangeRef.current?.(
+      rectanglePolygon(center, Math.max(2, widthM), Math.max(2, lengthM), rotationRef.current),
+    )
+    onPolygonClosedChangeRef.current?.(true)
+  }, [])
+
+  const runDetection = useCallback(
+    async (lat: number, lng: number) => {
+      setDetecting(true)
+      setError(null)
+      setDetectInfo(null)
+      try {
+        const result = await detectBuildingFootprint(lat, lng)
+        onPolygonChangeRef.current?.(result.polygon)
+        onPolygonClosedChangeRef.current?.(true)
+        onPolygonModeChangeRef.current?.(true)
+        const nextRotation = normalizeDegrees(result.rotationDeg)
+        rotationRef.current = nextRotation
+        setRotationState(nextRotation)
+        onRotationChangeRef.current?.(nextRotation)
+        setDetectInfo(
+          `${result.source === 'osm-building' ? 'Huella catastral' : 'Cuadro inteligente'} · ${result.label} · ${Math.round(
+            result.areaM2,
+          ).toLocaleString('es-EC')} m²`,
+        )
+        setPoint(result.center.lat, result.center.lng)
+        focusPoint(result.center.lat, result.center.lng, 19)
+      } catch {
+        setError('No se pudo detectar la vivienda en OSM. Dibuja el polígono manualmente.')
+      } finally {
+        setDetecting(false)
+      }
+    },
+    [focusPoint, setPoint],
+  )
+
+  const rotateFromPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = dialRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const cx = rect.left + rect.width / 2
+    const cy = rect.top + rect.height / 2
+    const dx = event.clientX - cx
+    const dy = event.clientY - cy
+    if (Math.hypot(dx, dy) < 6) return
+    applyRotation((Math.atan2(dx, -dy) * 180) / Math.PI)
+  }
+
   useEffect(() => {
     if (!googleMapsApiKey) {
       setMode('fallback')
@@ -260,6 +375,12 @@ export function LocationPicker({
           if (!event.latLng) return
           const lat = event.latLng.lat()
           const lng = event.latLng.lng()
+          if (detectModeRef.current) {
+            detectModeRef.current = false
+            setDetectMode(false)
+            void runDetection(lat, lng)
+            return
+          }
           if (polygonModeRef.current && !polygonClosedRef.current) {
             addPolygonVertex(lat, lng)
             return
@@ -451,6 +572,40 @@ export function LocationPicker({
       </div>
 
       {onPolygonChange && (
+        <div className="rounded-xl border border-accent-green/25 bg-accent-green/5 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void runDetection(value.lat || DEFAULT_CENTER.lat, value.lng || DEFAULT_CENTER.lng)}
+              loading={detecting}
+            >
+              <Building2 className="h-3.5 w-3.5" />
+              Detectar Vivienda / Edificio
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={detectMode ? 'primary' : 'secondary'}
+              onClick={() => setDetectMode((current) => !current)}
+              disabled={detecting}
+            >
+              <Crosshair className="h-3.5 w-3.5" />
+              {detectMode ? 'Toca el techo del mapa…' : 'Tocar techo en el mapa'}
+            </Button>
+          </div>
+          <p className="mt-2 text-[10px] leading-relaxed text-muted">
+            Consulta la huella real de <span className="font-semibold text-content">Overpass / OpenStreetMap</span>. Si el techo aún no está mapeado, se genera un cuadro inteligente de 12 m × 15 m alineado a la calle más cercana.
+          </p>
+          {detectInfo && (
+            <p className="mt-2 rounded-lg border border-accent-green/25 bg-surface px-2.5 py-1.5 text-[10px] font-semibold text-accent-green">
+              {detectInfo}
+            </p>
+          )}
+        </div>
+      )}
+
+      {onPolygonChange && (
         <div className="rounded-xl border border-line bg-surface2 p-3">
           <Toggle
             checked={!!polygonMode}
@@ -525,6 +680,97 @@ export function LocationPicker({
                   Limpiar
                 </Button>
               </div>
+
+              {polygonPoints.length >= 3 && (
+                <div className="space-y-3 rounded-xl border border-line bg-surface p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="label">Orientación · girador 0°–360°</span>
+                    <span className="rounded-md border border-line bg-surface2 px-2 py-0.5 font-mono text-[11px] font-semibold text-accent-green">
+                      {Math.round(rotationState)}°
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div
+                      ref={dialRef}
+                      onPointerDown={(event) => {
+                        event.currentTarget.setPointerCapture(event.pointerId)
+                        rotateFromPointer(event)
+                      }}
+                      onPointerMove={(event) => {
+                        if (event.currentTarget.hasPointerCapture(event.pointerId)) rotateFromPointer(event)
+                      }}
+                      className="relative h-24 w-24 shrink-0 cursor-grab touch-none rounded-full border border-line bg-surface2 active:cursor-grabbing"
+                      role="slider"
+                      aria-label="Girar orientación del cuadro"
+                      aria-valuemin={0}
+                      aria-valuemax={360}
+                      aria-valuenow={Math.round(rotationState)}
+                    >
+                      <span className="pointer-events-none absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-muted" />
+                      <span
+                        className="pointer-events-none absolute left-1/2 top-1/2 h-10 w-[3px] origin-bottom rounded-full bg-accent-green"
+                        style={{ transform: `translate(-50%, -100%) rotate(${rotationState}deg)` }}
+                      />
+                      <span className="pointer-events-none absolute left-1/2 top-1.5 -translate-x-1/2 text-[9px] font-bold text-muted">
+                        N
+                      </span>
+                    </div>
+                    <div className="min-w-[170px] flex-1 space-y-2">
+                      <input
+                        type="range"
+                        min={0}
+                        max={360}
+                        step={1}
+                        value={Math.round(rotationState)}
+                        onChange={(event) => applyRotation(Number(event.target.value))}
+                        className="w-full"
+                        aria-label="Ángulo de orientación"
+                      />
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[-5, -1, 1, 5].map((delta) => (
+                          <Button
+                            key={delta}
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            className="px-0 text-[10px]"
+                            onClick={() => applyRotation(rotationRef.current + delta)}
+                          >
+                            {delta > 0 ? `+${delta}°` : `${delta}°`}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="label">Ancho (m)</span>
+                      <Input
+                        type="number"
+                        min={2}
+                        max={200}
+                        value={boxWidth}
+                        onChange={(event) => setBoxWidth(Number(event.target.value) || 0)}
+                        onBlur={() => rebuildBox(boxWidth, boxLength)}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="label">Largo (m)</span>
+                      <Input
+                        type="number"
+                        min={2}
+                        max={300}
+                        value={boxLength}
+                        onChange={(event) => setBoxLength(Number(event.target.value) || 0)}
+                        onBlur={() => rebuildBox(boxWidth, boxLength)}
+                      />
+                    </label>
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-muted">
+                    Arrastra las manijas verdes de cada esquina para ajustar el borde. La orientación se guarda con el polígono y se valida con Ray-Casting exacto.
+                  </p>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -551,6 +797,11 @@ export function LocationPicker({
             polygonClosed={polygonClosed}
             onAddVertex={addPolygonVertex}
             onMoveVertex={movePolygonVertex}
+            detectMode={detectMode}
+            onDetectTap={(lat, lng) => {
+              setDetectMode(false)
+              void runDetection(lat, lng)
+            }}
           />
         )}
         <div className="absolute right-3 top-3 flex flex-col gap-1.5">
@@ -681,6 +932,8 @@ function SlippyMap({
   polygonClosed,
   onAddVertex,
   onMoveVertex,
+  detectMode,
+  onDetectTap,
 }: {
   lat: number
   lng: number
@@ -698,6 +951,8 @@ function SlippyMap({
   polygonClosed?: boolean
   onAddVertex?: (lat: number, lng: number) => void
   onMoveVertex?: (index: number, point: GeoPoint) => void
+  detectMode?: boolean
+  onDetectTap?: (lat: number, lng: number) => void
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const dragVertexRef = useRef<{ index: number; pointerId: number } | null>(null)
@@ -782,7 +1037,9 @@ function SlippyMap({
         world.y + (event.clientY - rect.top - rect.height / 2),
         zoomRef.current,
       )
-      if (polygonMode && !polygonClosed && onAddVertex) {
+      if (detectMode && onDetectTap) {
+        onDetectTap(next.lat, next.lng)
+      } else if (polygonMode && !polygonClosed && onAddVertex) {
         onAddVertex(next.lat, next.lng)
       } else {
         onPick(next.lat, next.lng)

@@ -182,68 +182,82 @@ export function CompanyTree({ companies: companiesProp }: { companies?: Company[
 
           return (
             <section key={company.id} className="card overflow-hidden">
-              <div className="flex flex-wrap items-start gap-3 p-4 sm:p-5">
-                <button
-                  type="button"
-                  onClick={() => toggle(setExpandedCompanies, company.id)}
-                  className="flex min-w-0 flex-1 items-start gap-3 text-left"
-                  aria-expanded={expanded}
-                >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface2 font-display text-xs font-bold text-content">
-                    {initials(company.name)}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="break-words font-display text-base font-semibold leading-snug text-content">
-                        {company.name}
-                      </span>
-                      <CompanyStatusBadge status={company.status} />
-                      <PlanBadge tier={company.planTier} />
-                    </span>
-                    <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="h-3 w-3" />
-                        {company.address || 'Sin dirección'}
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Users className="h-3 w-3" />
-                        {activeMembers.length}/{company.workerLimit}
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Layers className="h-3 w-3" />
-                        {companyAreas.length} áreas
-                      </span>
-                      {readyCodes > 0 && <span className="text-accent-green">{readyCodes} códigos listos</span>}
-                    </span>
-                  </span>
-                  <ChevronRight
-                    className={`mt-1 h-4 w-4 shrink-0 text-muted transition-transform ${
-                      expanded ? 'rotate-90' : ''
-                    }`}
-                  />
-                </button>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => setAreaCompany(company)}>
-                    <Plus className="h-3.5 w-3.5" />
-                    Área
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => setMemberTarget({ company })}
-                    disabled={companyAreas.length === 0}
-                    title={companyAreas.length === 0 ? 'Crea un área primero' : undefined}
+              <div className="p-4 sm:p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                  {/* Fila 1 · Identidad (móvil) / bloque izquierdo (escritorio) */}
+                  <button
+                    type="button"
+                    onClick={() => toggle(setExpandedCompanies, company.id)}
+                    className="flex w-full min-w-0 flex-1 items-start gap-3 text-left"
+                    aria-expanded={expanded}
                   >
-                    <UserPlus className="h-3.5 w-3.5" />
-                    Trabajador
-                  </Button>
-                  <Link to={`/companies/${company.id}/settings`}>
-                    <Button size="sm" variant="ghost">
-                      <Settings2 className="h-3.5 w-3.5" />
-                      Configurar
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface2 font-display text-xs font-bold text-content">
+                      {initials(company.name)}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="min-w-0 max-w-full break-words font-display text-base font-semibold leading-snug text-content">
+                          {company.name}
+                        </span>
+                        <CompanyStatusBadge status={company.status} />
+                        <PlanBadge tier={company.planTier} />
+                      </span>
+                      <span className="mt-1.5 flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
+                        <span className="inline-flex min-w-0 max-w-full items-start gap-1">
+                          <MapPin className="mt-0.5 h-3 w-3 shrink-0" />
+                          <span className="break-words">{company.address || 'Sin dirección'}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Users className="h-3 w-3 shrink-0" />
+                          {activeMembers.length}/{company.workerLimit}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Layers className="h-3 w-3 shrink-0" />
+                          {companyAreas.length} áreas
+                        </span>
+                        {readyCodes > 0 && <span className="text-accent-green">{readyCodes} códigos listos</span>}
+                      </span>
+                    </span>
+                    <ChevronRight
+                      className={`mt-1 h-4 w-4 shrink-0 text-muted transition-transform ${
+                        expanded ? 'rotate-90' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {/* Fila 2 · Acciones (móvil: 3 columnas) / inline (escritorio) */}
+                  <div className="grid w-full shrink-0 grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-11 w-full justify-center px-2 text-[10px] sm:h-8 sm:w-auto sm:px-3 sm:text-xs"
+                      onClick={() => setAreaCompany(company)}
+                    >
+                      <Plus className="h-3.5 w-3.5 shrink-0" />
+                      Área
                     </Button>
-                  </Link>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-11 w-full justify-center px-2 text-[10px] sm:h-8 sm:w-auto sm:px-3 sm:text-xs"
+                      onClick={() => setMemberTarget({ company })}
+                      disabled={companyAreas.length === 0}
+                      title={companyAreas.length === 0 ? 'Crea un área primero' : undefined}
+                    >
+                      <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                      Trabajador
+                    </Button>
+                    <Link to={`/companies/${company.id}/settings`} className="w-full sm:w-auto">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-11 w-full justify-center border border-line px-2 text-[10px] sm:h-8 sm:w-auto sm:border-0 sm:px-3 sm:text-xs"
+                      >
+                        <Settings2 className="h-3.5 w-3.5 shrink-0" />
+                        Configurar
+                      </Button>
+                    </Link>
+                  </div>
                 </div>
               </div>
 

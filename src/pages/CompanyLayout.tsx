@@ -121,7 +121,7 @@ export function CompanyLayout() {
       />
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-[300px] max-w-[86vw] flex-col border-r border-line bg-surface shadow-panel transition-transform duration-300',
+          'safe-top safe-bottom fixed inset-y-0 left-0 z-50 flex w-[300px] max-w-[86vw] flex-col border-r border-line bg-surface shadow-panel transition-transform duration-300',
           menuOpen ? 'translate-x-0' : '-translate-x-full',
         )}
         aria-hidden={!menuOpen}

@@ -59,10 +59,12 @@ export function CompanySettingsPage() {
   const [areaBusy, setAreaBusy] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteConfirmText, setDeleteConfirmText] = useState('')
+  const [deleteSafety, setDeleteSafety] = useState(false)
   const [deletingCompany, setDeletingCompany] = useState(false)
   const [polygon, setPolygon] = useState<GeoPoint[]>(company.geofencePolygon ?? [])
   const [polygonMode, setPolygonMode] = useState(company.geofenceMode === 'polygon')
   const [polygonClosed, setPolygonClosed] = useState((company.geofencePolygon?.length ?? 0) >= 3)
+  const [polygonRotation, setPolygonRotation] = useState(company.geofenceRotation ?? 0)
 
   const settingsStamp = bundle.settings?.updatedAt
 
@@ -78,11 +80,16 @@ export function CompanySettingsPage() {
     setPolygon(company.geofencePolygon ?? [])
     setPolygonMode(company.geofenceMode === 'polygon')
     setPolygonClosed((company.geofencePolygon?.length ?? 0) >= 3)
+    setPolygonRotation(company.geofenceRotation ?? 0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [company.id, company.updatedAt])
 
   const effectiveGeofenceMode: GeofenceMode =
     polygonMode && polygon.length >= 3 ? 'polygon' : 'radius'
+
+  const deleteNameMatches =
+    deleteConfirmText.trim().toLowerCase() === company.name.trim().toLowerCase()
+  const deleteArmed = deleteNameMatches || deleteSafety
 
   const patch = (next: Partial<CompanySettings>) => {
     setForm((current) => ({ ...current, ...next }))
@@ -123,6 +130,7 @@ export function CompanySettingsPage() {
       await updateCompany(company.id, {
         geofenceMode: effectiveGeofenceMode,
         geofencePolygon: polygon,
+        geofenceRotation: polygonRotation,
       })
       setDirty(false)
       toast.success('Configuración guardada', 'Geocercas y reglas actualizadas en tiempo real.')
@@ -173,8 +181,11 @@ export function CompanySettingsPage() {
   }
 
   const confirmDeleteCompany = async () => {
-    if (deleteConfirmText.trim().toLowerCase() !== company.name.trim().toLowerCase()) {
-      toast.error('Confirmación requerida', 'Escribe el nombre exacto de la empresa para eliminarla.')
+    if (!deleteArmed) {
+      toast.error(
+        'Confirmación requerida',
+        'Escribe el nombre exacto de la empresa o marca la casilla de seguridad.',
+      )
       return
     }
     setDeletingCompany(true)
@@ -429,6 +440,11 @@ export function CompanySettingsPage() {
                   setPolygonClosed(closed)
                   setDirty(true)
                 }}
+                rotation={polygonRotation}
+                onRotationChange={(value) => {
+                  setPolygonRotation(value)
+                  setDirty(true)
+                }}
                 onChange={(next) => patch({ centerLat: next.lat, centerLng: next.lng })}
               />
               {effectiveGeofenceMode === 'radius' ? (
@@ -578,15 +594,22 @@ export function CompanySettingsPage() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <p className="flex items-center gap-2 text-sm font-semibold text-accent-red">
-              <Trash2 className="h-4 w-4" /> {t('deleteCompany')}
+              <Trash2 className="h-4 w-4" /> Zona de riesgo · Eliminar empresa
             </p>
             <p className="mt-1 text-xs leading-relaxed text-muted">
-              Borra la empresa, todas sus áreas y desvincula a sus miembros de Mi Camello. Esta acción es permanente.
+              Borra la empresa, todas sus áreas, registros y desvincula a sus miembros de Mi Camello. Esta acción es permanente e irreversible.
             </p>
           </div>
-          <Button variant="danger" onClick={() => { setDeleteConfirmText(''); setDeleteOpen(true) }}>
+          <Button
+            variant="danger"
+            onClick={() => {
+              setDeleteConfirmText('')
+              setDeleteSafety(false)
+              setDeleteOpen(true)
+            }}
+          >
             <Trash2 className="h-4 w-4" />
-            {t('deleteCompany')}
+            Eliminar empresa
           </Button>
         </div>
       </Card>
@@ -595,27 +618,66 @@ export function CompanySettingsPage() {
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
         size="sm"
-        title={t('deleteCompany')}
-        description={`Se eliminará ${company.name}, sus áreas y se desvincularán sus miembros.`}
+        title="Seguridad de doble paso"
+        description={`Vas a eliminar ${company.name}. Esta acción no se puede deshacer.`}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
-              Cancelar
+            <Button variant="secondary" onClick={() => setDeleteOpen(false)}>
+              Cancelar (recomendado)
             </Button>
-            <Button variant="danger" onClick={confirmDeleteCompany} loading={deletingCompany} disabled={deleteConfirmText.trim().toLowerCase() !== company.name.trim().toLowerCase()}>
+            <Button
+              variant="danger"
+              onClick={confirmDeleteCompany}
+              loading={deletingCompany}
+              disabled={!deleteArmed}
+            >
               <Trash2 className="h-4 w-4" />
-              Eliminar permanentemente
+              Sí, eliminar empresa definitivamente
             </Button>
           </>
         }
       >
         <div className="space-y-3">
+          <div className="rounded-xl border border-accent-red/40 bg-accent-red/10 p-3">
+            <p className="flex items-start gap-2 text-xs font-semibold text-accent-red">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              Acción irreversible
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted">
+              Se eliminará <span className="font-semibold text-content">{company.name}</span>, todas
+              sus áreas, registros y se desvinculará a los trabajadores activos en Mi Camello. No se
+              puede deshacer.
+            </p>
+          </div>
           <p className="text-xs leading-relaxed text-muted">
-            Para confirmar, escribe el nombre exacto de la empresa: <span className="font-semibold text-content">{company.name}</span>
+            Escribe el nombre exacto de la empresa:{' '}
+            <span className="font-semibold text-content">{company.name}</span>
           </p>
           <Field label="Nombre de la empresa" htmlFor="delete-company-confirm">
-            <Input id="delete-company-confirm" value={deleteConfirmText} onChange={(event) => setDeleteConfirmText(event.target.value)} placeholder={company.name} autoFocus />
+            <Input
+              id="delete-company-confirm"
+              value={deleteConfirmText}
+              onChange={(event) => setDeleteConfirmText(event.target.value)}
+              placeholder={company.name}
+              autoFocus
+            />
           </Field>
+          <label className="flex items-start gap-2 rounded-xl border border-line bg-surface2 px-3 py-2.5">
+            <input
+              type="checkbox"
+              checked={deleteSafety}
+              onChange={(event) => setDeleteSafety(event.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#10B981]"
+            />
+            <span className="text-[11px] leading-relaxed text-muted">
+              Entiendo que esta acción elimina la empresa y sus datos para siempre. (Alternativa a
+              escribir el nombre.)
+            </span>
+          </label>
+          <p className="text-[10px] leading-relaxed text-muted">
+            El botón rojo se habilita al escribir el nombre exacto o marcar la casilla de
+            seguridad. Cancelar es la opción segura por defecto.
+          </p>
         </div>
       </Modal>
 
