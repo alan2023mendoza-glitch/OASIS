@@ -30,6 +30,8 @@ export interface GeoPoint {
   lng: number
 }
 
+export type GeofenceMode = 'radius' | 'polygon'
+
 export interface AppUser {
   uid: string
   email: string
@@ -68,6 +70,10 @@ export interface Company {
   lat: number
   lng: number
   timezone: string
+  /** Modo de geocerca: radio clásico en metros o polígono exacto punto por punto. */
+  geofenceMode?: GeofenceMode
+  /** Vértices del polígono de la sede (mínimo 3 cuando el modo es polygon). */
+  geofencePolygon?: GeoPoint[]
   createdAt: number
   updatedAt?: number
   activatedAt?: number | null
@@ -156,6 +162,8 @@ export interface Member {
   updatedAt?: number
   terminatedAt?: number | null
   termination?: TerminationInfo | null
+  /** Última ubicación conocida del trabajador (sincronizada desde Mi Camello). */
+  lastLocation?: (GeoPoint & { accuracy?: number; updatedAt?: number }) | null
   notes?: string
 }
 

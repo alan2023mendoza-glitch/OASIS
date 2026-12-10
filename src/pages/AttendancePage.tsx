@@ -6,6 +6,8 @@ import {
   Edit3,
   Plus,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   TimerOff,
   Trash2,
   UserX,
@@ -22,6 +24,7 @@ import { Badge } from '../components/ui/Badge'
 import { EmptyState } from '../components/ui/EmptyState'
 import { WhatsAppAutomationPanel } from '../components/whatsapp/WhatsAppAutomationPanel'
 import { deleteAttendance, saveAttendance } from '../lib/services'
+import { isPointInsideGeofence } from '../lib/geofence'
 import {
   ALPHABET_LETTERS,
   ALPHABET_RANGES,
@@ -108,6 +111,29 @@ export function AttendancePage() {
   const todayEffective = todayRecords.reduce((total, record) => total + record.effectiveMinutes, 0)
   const absences = bundle.attendance.filter((record) => record.kind === 'absence').length
   const totalNonWorked = todayRecords.reduce((total, record) => total + record.nonWorkedMinutes, 0)
+
+  const perimeterRadiusM = bundle.settings?.perimeterRadiusM ?? 80
+  const geofenceSummary = useMemo(() => {
+    let inside = 0
+    let outside = 0
+    let noSignal = 0
+    for (const member of members) {
+      if (!member.lastLocation) {
+        noSignal += 1
+        continue
+      }
+      if (
+        isPointInsideGeofence(member.lastLocation.lat, member.lastLocation.lng, company, {
+          radiusM: bundle.settings?.perimeterRadiusM,
+        })
+      ) {
+        inside += 1
+      } else {
+        outside += 1
+      }
+    }
+    return { inside, outside, noSignal }
+  }, [members, company, bundle.settings?.perimeterRadiusM])
 
   const applyMetric = (metric: MetricFilter) => {
     setMetricFilter(metric)
@@ -301,6 +327,29 @@ export function AttendancePage() {
         ))}
       </div>
 
+      <Card className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4">
+        <span className="inline-flex items-center gap-2 text-xs font-semibold text-content">
+          <ShieldCheck className="h-4 w-4 text-accent-green" />
+          Geocerca {company.geofenceMode === 'polygon'
+            ? `poligonal (${company.geofencePolygon?.length ?? 0} vértices)`
+            : `circular (${perimeterRadiusM} m)`}
+        </span>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-green/30 bg-accent-green/10 px-2.5 py-1 text-[11px] font-semibold text-accent-green">
+          <ShieldCheck className="h-3.5 w-3.5" />
+          {geofenceSummary.inside} dentro
+        </span>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-red/30 bg-accent-red/10 px-2.5 py-1 text-[11px] font-semibold text-accent-red">
+          <ShieldAlert className="h-3.5 w-3.5" />
+          {geofenceSummary.outside} fuera
+        </span>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface2 px-2.5 py-1 text-[11px] font-semibold text-muted">
+          {geofenceSummary.noSignal} sin GPS
+        </span>
+        <span className="text-[10px] text-muted">
+          Ubicación sincronizada desde Mi Camello · tolerancia GPS ±4 m en el borde.
+        </span>
+      </Card>
+
       <div ref={tableRef} className="scroll-mt-24">
         <Card className="overflow-hidden">
           <div className="space-y-3 border-b border-line px-4 py-3 sm:px-5">
@@ -396,6 +445,12 @@ export function AttendancePage() {
                           const memberAbsences = bundle.attendance.filter(
                             (item) => item.memberId === record.memberId && item.kind === 'absence',
                           ).length
+                          const hasLocation = !!member?.lastLocation
+                          const memberInside = member?.lastLocation
+                            ? isPointInsideGeofence(member.lastLocation.lat, member.lastLocation.lng, company, {
+                                radiusM: bundle.settings?.perimeterRadiusM,
+                              })
+                            : null
                           return (
                             <tr key={record.id} className="transition hover:bg-surface2/60">
                               <td className="px-3 py-2.5">
@@ -424,6 +479,17 @@ export function AttendancePage() {
                                   {record.kind === 'absence' ? 'Falta' : 'Jornada'}
                                 </Badge>
                                 <span className="block text-[10px] text-muted">{sourceLabel(record.source)}</span>
+                                {hasLocation ? (
+                                  <span
+                                    className={`mt-1 block text-[10px] font-semibold ${
+                                      memberInside ? 'text-accent-green' : 'text-accent-red'
+                                    }`}
+                                  >
+                                    {memberInside ? 'Dentro del perímetro' : 'Fuera del perímetro'}
+                                  </span>
+                                ) : (
+                                  <span className="mt-1 block text-[10px] text-muted">Sin señal GPS</span>
+                                )}
                               </td>
                               <td className="whitespace-nowrap px-3 py-2.5">
                                 <div className="flex items-center gap-1">

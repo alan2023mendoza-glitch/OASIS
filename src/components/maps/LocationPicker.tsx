@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
-import { Crosshair, Layers, MapPin, Minus, Plus, Search } from 'lucide-react'
+import { Check, Crosshair, Layers, MapPin, Minus, Pentagon, Plus, Search, Undo2, X } from 'lucide-react'
 import { googleMapsApiKey } from '../../lib/firebase'
+import { polygonAreaM2 } from '../../lib/geofence'
 import { guessTimezone, parseLatLngInput, requestGeolocation, resolveMapsInput, reverseGeocode } from '../../lib/geo'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Field'
+import { Toggle } from '../ui/Toggle'
 import { cn } from '../../lib/utils'
+import type { GeoPoint } from '../../lib/types'
 
 export interface LocationValue {
   name: string
@@ -64,6 +67,12 @@ export function LocationPicker({
   height = 320,
   radiusM,
   bathroomCircle,
+  polygon,
+  polygonMode,
+  polygonClosed,
+  onPolygonModeChange,
+  onPolygonChange,
+  onPolygonClosedChange,
 }: {
   value: LocationValue
   onChange: (next: LocationValue) => void
@@ -71,6 +80,15 @@ export function LocationPicker({
   height?: number
   radiusM?: number
   bathroomCircle?: { lat: number; lng: number; radiusM: number }
+  /** Vértices del polígono exacto (lat/lng). */
+  polygon?: GeoPoint[]
+  /** Modo dibujo: cada toque agrega un vértice en lugar de mover el pin. */
+  polygonMode?: boolean
+  /** El polígono está cerrado (ya no se agregan más vértices). */
+  polygonClosed?: boolean
+  onPolygonModeChange?: (enabled: boolean) => void
+  onPolygonChange?: (next: GeoPoint[]) => void
+  onPolygonClosedChange?: (closed: boolean) => void
 }) {
   const [mode, setMode] = useState<'loading' | 'places' | 'fallback'>(
     googleMapsApiKey ? 'loading' : 'fallback',
@@ -95,6 +113,30 @@ export function LocationPicker({
   radiusRef.current = radiusM
   const bathroomRef = useRef(bathroomCircle)
   bathroomRef.current = bathroomCircle
+
+  const [mapReady, setMapReady] = useState(false)
+  const polygonShapeRef = useRef<google.maps.Polygon | null>(null)
+  const polygonDataRef = useRef<GeoPoint[]>(polygon ?? [])
+  polygonDataRef.current = polygon ?? []
+  const polygonModeRef = useRef(false)
+  polygonModeRef.current = !!polygonMode
+  const polygonClosedRef = useRef(false)
+  polygonClosedRef.current = !!polygonClosed
+  const onPolygonChangeRef = useRef(onPolygonChange)
+  onPolygonChangeRef.current = onPolygonChange
+
+  const addPolygonVertex = useCallback((lat: number, lng: number) => {
+    if (polygonClosedRef.current) return
+    onPolygonChangeRef.current?.([...polygonDataRef.current, { lat, lng }])
+  }, [])
+
+  const movePolygonVertex = useCallback((index: number, point: GeoPoint) => {
+    const current = polygonDataRef.current
+    if (index < 0 || index >= current.length) return
+    onPolygonChangeRef.current?.(
+      current.map((item, position) => (position === index ? { ...item, ...point } : item)),
+    )
+  }, [])
 
   const apply = useCallback(
     (patch: Partial<LocationValue>) => {
@@ -182,6 +224,7 @@ export function LocationPicker({
           gestureHandling: 'greedy',
         })
         mapRef.current = map
+        setMapReady(true)
         const marker = new window.google.maps.Marker({
           position: center,
           map,
@@ -217,6 +260,10 @@ export function LocationPicker({
           if (!event.latLng) return
           const lat = event.latLng.lat()
           const lng = event.latLng.lng()
+          if (polygonModeRef.current && !polygonClosedRef.current) {
+            addPolygonVertex(lat, lng)
+            return
+          }
           setPoint(lat, lng, { address: valueRef.current.address || `Pin en ${lat.toFixed(5)}, ${lng.toFixed(5)}` })
         })
 
@@ -277,6 +324,44 @@ export function LocationPicker({
     circle.setCenter({ lat: bathroomCircle.lat, lng: bathroomCircle.lng })
   }, [bathroomCircle])
 
+  useEffect(() => {
+    const map = mapRef.current
+    if (mode !== 'places' || !map || !mapReady || !window.google?.maps) return
+    const gmaps = window.google.maps
+    const points = polygon ?? []
+    if (points.length === 0) {
+      polygonShapeRef.current?.setMap(null)
+      polygonShapeRef.current = null
+      return
+    }
+    const paths = points.map((point) => ({ lat: point.lat, lng: point.lng }))
+    if (!polygonShapeRef.current) {
+      const shape = new gmaps.Polygon({
+        map,
+        paths,
+        strokeColor: '#10B981',
+        strokeOpacity: 0.95,
+        strokeWeight: 3,
+        fillColor: '#10B981',
+        fillOpacity: 0.18,
+        editable: !!polygonMode,
+        draggable: false,
+        clickable: false,
+      })
+      const syncFromShape = () => {
+        const next: GeoPoint[] = []
+        shape.getPath().forEach((position) => next.push({ lat: position.lat(), lng: position.lng() }))
+        onPolygonChangeRef.current?.(next)
+      }
+      shape.addListener('set_at', syncFromShape)
+      shape.addListener('insert_at', syncFromShape)
+      polygonShapeRef.current = shape
+    } else {
+      polygonShapeRef.current.setPaths(paths)
+      polygonShapeRef.current.setEditable(!!polygonMode)
+    }
+  }, [polygon, polygonMode, mode, mapReady])
+
   const changeLayer = (next: MapLayer) => {
     setLayer(next)
     const googleType = MAP_LAYERS.find((item) => item.id === next)?.googleType
@@ -302,6 +387,10 @@ export function LocationPicker({
       setLocating(false)
     }
   }
+
+  const polygonPoints = polygon ?? []
+  const polygonArea = polygonAreaM2(polygonPoints)
+  const canClosePolygon = polygonPoints.length >= 3 && !polygonClosed
 
   return (
     <div className={cn('space-y-3', className)}>
@@ -361,6 +450,86 @@ export function LocationPicker({
         <span className="text-[10px] text-muted">Pellizca con dos dedos para zoom · arrastra para moverte · toca para fijar la sede · pega coordenadas o un enlace de Google Maps</span>
       </div>
 
+      {onPolygonChange && (
+        <div className="rounded-xl border border-line bg-surface2 p-3">
+          <Toggle
+            checked={!!polygonMode}
+            onChange={(enabled) => onPolygonModeChange?.(enabled)}
+            label="Delimitar área exacta punto por punto (Polígono)"
+            description="Activa el dibujo y toca el mapa para agregar vértices; arrástralos para ajustar. Con 3 o más puntos puedes cerrar el área."
+          />
+          {polygonMode && (
+            <div className="mt-3 space-y-2">
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1 rounded-full border border-accent-green/30 bg-accent-green/10 px-2.5 py-1 font-semibold text-accent-green">
+                  <Pentagon className="h-3.5 w-3.5" />
+                  {polygonPoints.length} {polygonPoints.length === 1 ? 'vértice' : 'vértices'}
+                </span>
+                <span className="rounded-full border border-line bg-surface px-2.5 py-1 font-mono text-content">
+                  {polygonArea > 0 ? `${Math.round(polygonArea).toLocaleString('es-EC')} m²` : 'Área sin cerrar'}
+                </span>
+                <span
+                  className={cn(
+                    'rounded-full border px-2.5 py-1 font-semibold',
+                    polygonClosed
+                      ? 'border-accent-green/40 bg-accent-green/15 text-accent-green'
+                      : 'border-accent-amber/40 bg-accent-amber/10 text-accent-amber',
+                  )}
+                >
+                  {polygonClosed ? 'Cerrada' : 'En edición'}
+                </span>
+              </div>
+              <p className="text-[10px] leading-relaxed text-muted">
+                {polygonMode && !polygonClosed
+                  ? 'Toca el mapa para sumar el siguiente vértice. Arrastra un vértice para corregirlo.'
+                  : 'El área está cerrada. Reábrela para ajustar o arrastra los vértices para corregir bordes.'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={polygonPoints.length === 0}
+                  onClick={() => onPolygonChange(polygonPoints.slice(0, -1))}
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                  Deshacer último
+                </Button>
+                {polygonClosed ? (
+                  <Button type="button" size="sm" variant="secondary" onClick={() => onPolygonClosedChange?.(false)}>
+                    <Pentagon className="h-3.5 w-3.5" />
+                    Reabrir área
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!canClosePolygon}
+                    onClick={() => onPolygonClosedChange?.(true)}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    Cerrar área
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={polygonPoints.length === 0}
+                  onClick={() => {
+                    onPolygonChange([])
+                    onPolygonClosedChange?.(false)
+                  }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Limpiar
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="relative overflow-hidden rounded-2xl border border-line bg-[#0b0e12]">
         {mode === 'places' ? (
           <div ref={mapHostRef} style={{ height }} className="w-full touch-none" />
@@ -377,6 +546,11 @@ export function LocationPicker({
             layer={layer}
             zoomSignal={zoomSignal}
             targetZoom={focusZoomRef.current}
+            polygon={polygon}
+            polygonMode={polygonMode}
+            polygonClosed={polygonClosed}
+            onAddVertex={addPolygonVertex}
+            onMoveVertex={movePolygonVertex}
           />
         )}
         <div className="absolute right-3 top-3 flex flex-col gap-1.5">
@@ -502,6 +676,11 @@ function SlippyMap({
   layer,
   zoomSignal,
   targetZoom,
+  polygon,
+  polygonMode,
+  polygonClosed,
+  onAddVertex,
+  onMoveVertex,
 }: {
   lat: number
   lng: number
@@ -514,7 +693,14 @@ function SlippyMap({
   layer: MapLayer
   zoomSignal: number
   targetZoom: number
+  polygon?: GeoPoint[]
+  polygonMode?: boolean
+  polygonClosed?: boolean
+  onAddVertex?: (lat: number, lng: number) => void
+  onMoveVertex?: (index: number, point: GeoPoint) => void
 }) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const dragVertexRef = useRef<{ index: number; pointerId: number } | null>(null)
   const [zoom, setZoom] = useState(16)
   const [center, setCenter] = useState({ lat, lng })
   const pointersRef = useRef(new Map<number, { x: number; y: number }>())
@@ -596,10 +782,42 @@ function SlippyMap({
         world.y + (event.clientY - rect.top - rect.height / 2),
         zoomRef.current,
       )
-      onPick(next.lat, next.lng)
-      setCenter(next)
+      if (polygonMode && !polygonClosed && onAddVertex) {
+        onAddVertex(next.lat, next.lng)
+      } else {
+        onPick(next.lat, next.lng)
+        setCenter(next)
+      }
     }
     tapStartRef.current = null
+  }
+
+  const handleVertexDown = (event: ReactPointerEvent<HTMLDivElement>, index: number) => {
+    event.stopPropagation()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragVertexRef.current = { index, pointerId: event.pointerId }
+  }
+
+  const handleVertexMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragVertexRef.current
+    if (!drag || drag.pointerId !== event.pointerId || !onMoveVertex) return
+    event.stopPropagation()
+    const rect = containerRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const world = latLngToWorld(centerRef.current.lat, centerRef.current.lng, zoomRef.current)
+    const next = worldToLatLng(
+      world.x + (event.clientX - rect.left - rect.width / 2),
+      world.y + (event.clientY - rect.top - rect.height / 2),
+      zoomRef.current,
+    )
+    onMoveVertex(drag.index, next)
+  }
+
+  const handleVertexUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragVertexRef.current?.pointerId === event.pointerId) {
+      event.stopPropagation()
+      dragVertexRef.current = null
+    }
   }
 
   const world = latLngToWorld(center.lat, center.lng, zoom)
@@ -627,9 +845,17 @@ function SlippyMap({
   const bathroomWorld = bathroomCircle ? latLngToWorld(bathroomCircle.lat, bathroomCircle.lng, zoom) : null
   const bathroomOffset = bathroomWorld ? { dx: bathroomWorld.x - world.x, dy: bathroomWorld.y - world.y } : null
   const bathroomPx = bathroomCircle ? (bathroomCircle.radiusM * 2) / metersPerPixel : 0
+  const polygonOffsets = (polygon ?? []).map((point) => {
+    const pointWorld = latLngToWorld(point.lat, point.lng, zoom)
+    return { x: pointWorld.x - world.x, y: pointWorld.y - world.y }
+  })
+  const polygonPointsAttr = polygonOffsets
+    .map((offset) => `${offset.x.toFixed(1)},${offset.y.toFixed(1)}`)
+    .join(' ')
 
   return (
     <div
+      ref={containerRef}
       className="relative w-full cursor-grab touch-none select-none overflow-hidden active:cursor-grabbing"
       style={{ height }}
       onPointerDown={onPointerDown}
@@ -684,6 +910,54 @@ function SlippyMap({
           }}
         />
       )}
+      {polygonOffsets.length > 0 && (
+        <svg
+          className="pointer-events-none absolute left-1/2 top-1/2 overflow-visible"
+          width={1}
+          height={1}
+          aria-hidden
+        >
+          {polygonOffsets.length >= 3 ? (
+            <polygon
+              points={polygonPointsAttr}
+              fill={polygonClosed ? 'rgba(16,185,129,0.18)' : 'rgba(16,185,129,0.10)'}
+              stroke="#10B981"
+              strokeWidth={2.5}
+              strokeDasharray={polygonClosed ? undefined : '6 4'}
+              strokeLinejoin="round"
+            />
+          ) : (
+            <polyline
+              points={polygonPointsAttr}
+              fill="none"
+              stroke="#10B981"
+              strokeWidth={2.5}
+              strokeDasharray="6 4"
+              strokeLinejoin="round"
+            />
+          )}
+        </svg>
+      )}
+      {polygonOffsets.map((offset, index) => (
+        <div
+          key={`vertex-${index}`}
+          role="button"
+          tabIndex={0}
+          aria-label={`Vértice ${index + 1}`}
+          onPointerDown={(event) => handleVertexDown(event, index)}
+          onPointerMove={handleVertexMove}
+          onPointerUp={handleVertexUp}
+          onPointerCancel={handleVertexUp}
+          className="absolute left-1/2 top-1/2 z-10 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-accent-green shadow-soft"
+          style={{
+            transform: `translate(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y}px))`,
+            cursor: 'grab',
+          }}
+          title="Arrastra para ajustar el vértice"
+        >
+          <span className="text-[8px] font-bold text-[#0D0F12]">{index + 1}</span>
+        </div>
+      ))}
       <div
         className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-full"
         style={

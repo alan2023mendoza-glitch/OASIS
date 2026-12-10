@@ -31,10 +31,11 @@ import {
   deleteCompany,
   saveCompanySettings,
   updateArea,
+  updateCompany,
   verifyCompany,
 } from '../lib/services'
 import { formatDate , isTerminatedStatus} from '../lib/utils'
-import type { Area, CompanySettings } from '../lib/types'
+import type { Area, CompanySettings, GeoPoint, GeofenceMode } from '../lib/types'
 
 export function CompanySettingsPage() {
   const { company } = useCompanyContext()
@@ -59,6 +60,9 @@ export function CompanySettingsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteConfirmText, setDeleteConfirmText] = useState('')
   const [deletingCompany, setDeletingCompany] = useState(false)
+  const [polygon, setPolygon] = useState<GeoPoint[]>(company.geofencePolygon ?? [])
+  const [polygonMode, setPolygonMode] = useState(company.geofenceMode === 'polygon')
+  const [polygonClosed, setPolygonClosed] = useState((company.geofencePolygon?.length ?? 0) >= 3)
 
   const settingsStamp = bundle.settings?.updatedAt
 
@@ -69,6 +73,16 @@ export function CompanySettingsPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [company.id, settingsStamp])
+
+  useEffect(() => {
+    setPolygon(company.geofencePolygon ?? [])
+    setPolygonMode(company.geofenceMode === 'polygon')
+    setPolygonClosed((company.geofencePolygon?.length ?? 0) >= 3)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [company.id, company.updatedAt])
+
+  const effectiveGeofenceMode: GeofenceMode =
+    polygonMode && polygon.length >= 3 ? 'polygon' : 'radius'
 
   const patch = (next: Partial<CompanySettings>) => {
     setForm((current) => ({ ...current, ...next }))
@@ -106,6 +120,10 @@ export function CompanySettingsPage() {
     setSaving(true)
     try {
       await saveCompanySettings(company.id, form)
+      await updateCompany(company.id, {
+        geofenceMode: effectiveGeofenceMode,
+        geofencePolygon: polygon,
+      })
       setDirty(false)
       toast.success('Configuración guardada', 'Geocercas y reglas actualizadas en tiempo real.')
     } catch (error) {
@@ -381,48 +399,75 @@ export function CompanySettingsPage() {
             <CardHeader
               icon={<MapPin className="h-4 w-4" />}
               title="Perímetro principal de trabajo"
-              description="Dentro del radio en horario laboral = tiempo activo. Fuera del radio = pausa automática y tiempo no trabajado."
+              description="Dibuja el polígono exacto de la sede punto por punto o usa un radio. Dentro del área en horario laboral = tiempo activo; fuera = pausa automática y tiempo no trabajado."
               action={
-                <Badge tone="green">{form.perimeterRadiusM} m</Badge>
+                <Badge tone="green">
+                  {effectiveGeofenceMode === 'polygon'
+                    ? `${polygon.length} vértices`
+                    : `${form.perimeterRadiusM} m`}
+                </Badge>
               }
             />
             <div className="p-5 pt-4">
               <LocationPicker
                 value={centerValue}
-                radiusM={form.perimeterRadiusM}
+                radiusM={effectiveGeofenceMode === 'polygon' ? undefined : form.perimeterRadiusM}
                 bathroomCircle={form.bathroom.enabled ? { lat: form.bathroom.lat, lng: form.bathroom.lng, radiusM: form.bathroom.radiusM } : undefined}
                 height={300}
+                polygon={polygon}
+                polygonMode={polygonMode}
+                polygonClosed={polygonClosed}
+                onPolygonModeChange={(enabled) => {
+                  setPolygonMode(enabled)
+                  setDirty(true)
+                }}
+                onPolygonChange={(next) => {
+                  setPolygon(next)
+                  setDirty(true)
+                }}
+                onPolygonClosedChange={(closed) => {
+                  setPolygonClosed(closed)
+                  setDirty(true)
+                }}
                 onChange={(next) => patch({ centerLat: next.lat, centerLng: next.lng })}
               />
-              <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_120px]">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="label">Radio a la redonda</span>
-                    <span className="text-[10px] text-muted">10 m a 500 m</span>
+              {effectiveGeofenceMode === 'radius' ? (
+                <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_120px]">
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="label">Radio a la redonda</span>
+                      <span className="text-[10px] text-muted">10 m a 500 m</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={500}
+                      step={5}
+                      value={form.perimeterRadiusM}
+                      onChange={(event) => patch({ perimeterRadiusM: Number(event.target.value) })}
+                      className="mt-2 w-full"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={10}
-                    max={500}
-                    step={5}
-                    value={form.perimeterRadiusM}
-                    onChange={(event) => patch({ perimeterRadiusM: Number(event.target.value) })}
-                    className="mt-2 w-full"
-                  />
+                  <Field label="Metros" htmlFor="perimeter-input">
+                    <Input
+                      id="perimeter-input"
+                      type="number"
+                      min={10}
+                      max={500}
+                      value={form.perimeterRadiusM}
+                      onChange={(event) =>
+                        patch({ perimeterRadiusM: Number(event.target.value) || 10 })
+                      }
+                    />
+                  </Field>
                 </div>
-                <Field label="Metros" htmlFor="perimeter-input">
-                  <Input
-                    id="perimeter-input"
-                    type="number"
-                    min={10}
-                    max={500}
-                    value={form.perimeterRadiusM}
-                    onChange={(event) =>
-                      patch({ perimeterRadiusM: Number(event.target.value) || 10 })
-                    }
-                  />
-                </Field>
-              </div>
+              ) : (
+                <p className="mt-4 rounded-xl border border-accent-green/25 bg-accent-green/5 px-3 py-2.5 text-[11px] leading-relaxed text-muted">
+                  Geocerca poligonal activa con{' '}
+                  <span className="font-semibold text-accent-green">{polygon.length} vértices</span>. El
+                  radio se ignora mientras el polígono tenga 3 o más puntos.
+                </p>
+              )}
               <div className="mt-3 flex items-center gap-2 rounded-xl border border-accent-green/20 bg-accent-green/5 px-3 py-2 text-[11px] text-muted">
                 <ShieldCheck className="h-3.5 w-3.5 text-accent-green" />
                 Regla automática activa: el trabajador ve su tiempo efectivo y sus pausas.
