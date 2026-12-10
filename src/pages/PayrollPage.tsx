@@ -35,7 +35,7 @@ export function PayrollPage() {
   const [busy, setBusy] = useState(false)
 
   const periodKey = periodKeyFor(periodMode)
-  const since = periodMode === 'semana' ? todayKey(new Date(Date.now() - 6 * 86400000)) : undefined
+  const since = periodMode === 'semana' ? todayKey(Date.now() - 6 * 86400000) : undefined
 
   const rows = useMemo(
     () =>

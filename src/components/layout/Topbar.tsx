@@ -16,6 +16,7 @@ import { useData } from '../../context/DataContext'
 import { BrandMark } from '../BrandMark'
 import { Button } from '../ui/Button'
 import { cn, initials } from '../../lib/utils'
+import { formatSafeDate } from '../../lib/dateUtils'
 
 function usePageTitle(): string {
   const { pathname } = useLocation()
@@ -43,11 +44,15 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
 
   const today = useMemo(
     () =>
-      new Intl.DateTimeFormat('es-EC', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'long',
-      }).format(new Date()),
+      formatSafeDate(
+        Date.now(),
+        {
+          weekday: 'long',
+          day: 'numeric',
+          month: 'long',
+        },
+        '',
+      ),
     [],
   )
 

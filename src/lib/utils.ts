@@ -2,17 +2,30 @@ import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { format, startOfWeek } from 'date-fns'
 import { es } from 'date-fns/locale'
+import { safeDate, safeMillis, safeToISOString } from './dateUtils'
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))
 }
 
-export function todayKey(date = new Date()): string {
-  return format(date, 'yyyy-MM-dd')
+export function todayKey(date: any = Date.now()): string {
+  const safe = safeDate(date) ?? safeDate(Date.now())
+  if (!safe) return safeToISOString(Date.now()).slice(0, 10)
+  try {
+    return format(safe, 'yyyy-MM-dd')
+  } catch {
+    return safeToISOString(safe).slice(0, 10)
+  }
 }
 
-export function weekStartKey(date = new Date()): string {
-  return format(startOfWeek(date, { weekStartsOn: 1 }), 'yyyy-MM-dd')
+export function weekStartKey(date: any = Date.now()): string {
+  const safe = safeDate(date) ?? safeDate(Date.now())
+  if (!safe) return safeToISOString(Date.now()).slice(0, 10)
+  try {
+    return format(startOfWeek(safe, { weekStartsOn: 1 }), 'yyyy-MM-dd')
+  } catch {
+    return safeToISOString(safe).slice(0, 10)
+  }
 }
 
 export function formatMinutes(total: number | null | undefined): string {
@@ -31,26 +44,47 @@ export function formatMoney(value: number | null | undefined): string {
   }).format(value ?? 0)
 }
 
-export function formatDate(value: number | null | undefined): string {
-  if (!value) return '—'
-  return format(new Date(value), "d 'de' MMMM 'de' yyyy", { locale: es })
+export function formatDate(value: any): string {
+  const date = safeDate(value)
+  if (!date) return '—'
+  try {
+    return format(date, "d 'de' MMMM 'de' yyyy", { locale: es })
+  } catch {
+    return '—'
+  }
 }
 
-export function formatShortDate(value: number | null | undefined): string {
-  if (!value) return '—'
-  return format(new Date(value), 'dd/MM/yyyy', { locale: es })
+export function formatShortDate(value: any): string {
+  const date = safeDate(value)
+  if (!date) return '—'
+  try {
+    return format(date, 'dd/MM/yyyy', { locale: es })
+  } catch {
+    return '—'
+  }
 }
 
-export function formatDateTime(value: number | null | undefined): string {
-  if (!value) return '—'
-  return format(new Date(value), "dd/MM/yyyy · HH:mm", { locale: es })
+export function formatDateTime(value: any): string {
+  const date = safeDate(value)
+  if (!date) return '—'
+  try {
+    return format(date, "dd/MM/yyyy · HH:mm", { locale: es })
+  } catch {
+    return '—'
+  }
 }
 
 export function humanDateKey(key: string): string {
   if (!key) return '—'
   const [year, month, day] = key.split('-').map(Number)
-  if (!year || !month || !day) return key
-  return format(new Date(year, month - 1, day), "EEE d MMM", { locale: es })
+  if (!year || !month || !day || month < 1 || month > 12 || day < 1 || day > 31) return key
+  const date = safeDate(new Date(year, month - 1, day))
+  if (!date) return key
+  try {
+    return format(date, "EEE d MMM", { locale: es })
+  } catch {
+    return key
+  }
 }
 
 export function initials(name: string | null | undefined): string {
@@ -153,7 +187,7 @@ export function sortByName<T extends { name: string }>(items: T[]): T[] {
 }
 
 export function sortByCreatedDesc<T extends { createdAt: number }>(items: T[]): T[] {
-  return [...items].sort((a, b) => b.createdAt - a.createdAt)
+  return [...items].sort((a, b) => (safeMillis(b.createdAt) ?? 0) - (safeMillis(a.createdAt) ?? 0))
 }
 
 export function timezoneList(): string[] {

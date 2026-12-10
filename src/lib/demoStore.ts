@@ -1,5 +1,5 @@
-import { format, subDays } from 'date-fns'
 import { nameLowercaseOf, searchTokensOf, todayKey, weekStartKey } from './utils'
+import { safeToISOString } from './dateUtils'
 import { buildTerminationMessage } from './messages'
 import { defaultTemplateDocs } from './templates'
 import type {
@@ -464,7 +464,7 @@ function buildSeed(): void {
 
   const attendance: AttendanceRecord[] = []
   for (let offset = 0; offset < 6; offset += 1) {
-    const date = format(subDays(new Date(), offset), 'yyyy-MM-dd')
+    const date = safeToISOString(Date.now() - offset * 86400000).slice(0, 10)
     const seed = offset + 1
     attendance.push(
       attendanceFor(companyA.id, 'member_maria', 'area_ventas', date, 430 - seed * 6, 18 + seed * 3, 12 + seed * 2),

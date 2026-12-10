@@ -17,6 +17,7 @@ import { useCompanyContext } from './CompanyLayout'
 import { Badge, MemberStatusBadge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { formatDateTime, formatMinutes, formatMoney, humanDateKey, initials , isTerminatedStatus} from '../lib/utils'
+import { safeToISOString } from '../lib/dateUtils'
 import { memberMetrics } from '../lib/metrics'
 
 export function CompanyOverviewPage() {
@@ -49,7 +50,7 @@ export function CompanyOverviewPage() {
   void readyCodes
   void weeklyEffective
   void weeklyBathroom
-  const todayKeyValue = new Date().toISOString().slice(0, 10)
+  const todayKeyValue = safeToISOString(Date.now()).slice(0, 10)
   const todayRecords = bundle.attendance.filter((record) => record.date === todayKeyValue)
   const todayEffective = todayRecords.reduce((sum, record) => sum + record.effectiveMinutes, 0)
   const todayNonWorked = todayRecords.reduce((sum, record) => sum + record.nonWorkedMinutes, 0)

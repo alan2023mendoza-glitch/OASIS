@@ -13,7 +13,7 @@ import type {
   WhatsAppTemplate,
 } from './types'
 import { nameLowercaseOf } from './utils'
-import { format, subDays } from 'date-fns'
+import { safeToISOString } from './dateUtils'
 
 export type Unsubscribe = () => void
 export type CompanySubName =
@@ -96,7 +96,7 @@ export function watchCompanySub<T>(
   const ref = collection(db, 'companies', companyId, name)
   const q =
     name === 'attendance'
-      ? query(ref, where('date', '>=', format(subDays(new Date(), 21), 'yyyy-MM-dd')))
+      ? query(ref, where('date', '>=', safeToISOString(Date.now() - 21 * 86400000).slice(0, 10)))
       : ref
 
   return onSnapshot(

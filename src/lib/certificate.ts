@@ -1,9 +1,10 @@
 import type { Company, Member } from './types'
 import { formatDate, formatMinutes } from './utils'
+import { safeMillis } from './dateUtils'
 
 export function laboredTime(member: Member, endAt?: number | null): string {
-  const start = member.joinedAt || member.createdAt
-  const end = endAt ?? member.terminatedAt ?? Date.now()
+  const start = safeMillis(member.joinedAt || member.createdAt) ?? Date.now()
+  const end = safeMillis(endAt ?? member.terminatedAt) ?? Date.now()
   const diff = Math.max(0, end - start)
   const days = Math.floor(diff / 86400000)
   const months = Math.floor(days / 30.44)
