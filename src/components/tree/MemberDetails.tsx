@@ -17,7 +17,8 @@ import { Button } from '../ui/Button'
 import { useToast } from '../../context/ToastContext'
 import { openWhatsApp } from '../../lib/whatsapp'
 import { dismissalTemplateKey, renderTemplate } from '../../lib/templates'
-import { printCertificate } from '../../lib/certificate'
+import { downloadCertificate, printCertificate } from '../../lib/certificate'
+import { recordCertificate } from '../../lib/services'
 import { activeDeductionsFor, memberMetrics } from '../../lib/metrics'
 import { formatMoney, formatMinutes , isTerminatedStatus} from '../../lib/utils'
 import type {
@@ -98,6 +99,21 @@ export function MemberDetails({
     })
     openWhatsApp(member.phone, message)
     toast.success('WhatsApp preparado', 'Se abrió WhatsApp con el mensaje personalizado.')
+  }
+
+  const emitCertificate = async (opts?: { effectiveMinutes?: number; endAt?: number | null }) => {
+    await recordCertificate({
+      companyId: company.id,
+      memberId: member.id,
+      memberName: member.name,
+      areaName,
+      reason: member.termination?.reason ?? 'consulta',
+      effectiveMinutes: opts?.effectiveMinutes,
+      issuedBy: company.ownerUid,
+    }).catch(() => null)
+    if (!printCertificate(member, company, areaName, opts)) {
+      downloadCertificate(member, company, areaName, opts)
+    }
   }
 
   const alerts: Array<{
@@ -224,7 +240,7 @@ export function MemberDetails({
                   <MessageCircle className="h-3.5 w-3.5" />
                   Enviar cierre de ciclo por WhatsApp
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => void printCertificate(member, company, areaName)}>
+                <Button size="sm" variant="secondary" onClick={() => void emitCertificate({ endAt: member.terminatedAt })}>
                   <FileText className="h-3.5 w-3.5" />
                   Descargar Certificado Laboral
                 </Button>
@@ -366,7 +382,7 @@ export function MemberDetails({
           <AlertTriangle className="h-3.5 w-3.5" />
           Registrar falta
         </Button>
-        <Button size="sm" variant="secondary" onClick={() => void printCertificate(member, company, areaName, { effectiveMinutes: metrics.weekEffective })}>
+        <Button size="sm" variant="secondary" onClick={() => void emitCertificate({ effectiveMinutes: metrics.weekEffective })}>
           <FileText className="h-3.5 w-3.5" />
           Certificado Laboral
         </Button>

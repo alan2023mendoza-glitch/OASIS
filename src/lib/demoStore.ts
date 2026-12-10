@@ -1,5 +1,5 @@
 import { format, subDays } from 'date-fns'
-import { nameLowercaseOf, todayKey, weekStartKey } from './utils'
+import { nameLowercaseOf, searchTokensOf, todayKey, weekStartKey } from './utils'
 import { buildTerminationMessage } from './messages'
 import { defaultTemplateDocs } from './templates'
 import type {
@@ -26,6 +26,7 @@ type CollectionName =
   | 'deductions'
   | 'templates'
   | 'payments'
+  | 'certificates'
   | 'code_requests'
   | 'users'
 
@@ -41,6 +42,7 @@ const EMPTY: DemoDb = {
   deductions: [],
   templates: [],
   payments: [],
+  certificates: [],
   code_requests: [],
   users: [],
 }
@@ -213,6 +215,7 @@ function buildSeed(): void {
     ownerUid: DEMO_OWNER_UID,
     name: 'Café del Valle',
     nameLowercase: nameLowercaseOf('Café del Valle'),
+    searchTokens: searchTokensOf('Café del Valle', 'Av. Amazonas N34-120, Quito, Ecuador'),
     contactEmail: 'gerencia@cafedelvalle.com',
     phone: '+593 99 812 3344',
     planTier: 'corporate',
@@ -232,6 +235,7 @@ function buildSeed(): void {
     ownerUid: DEMO_OWNER_UID,
     name: 'Constructora Andina',
     nameLowercase: nameLowercaseOf('Constructora Andina'),
+    searchTokens: searchTokensOf('Constructora Andina', 'Av. Interoceánica, Cumbayá, Quito, Ecuador'),
     contactEmail: 'proyectos.andina@gmail.com',
     phone: '+593 98 441 0099',
     planTier: 'personal',

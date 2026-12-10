@@ -3,6 +3,12 @@ export type PlanTier = 'personal' | 'edu' | 'corporate'
 export type MemberStatus = 'active' | 'standby' | 'terminated' | 'terminated_auto' | 'inactive'
 export type PayrollStatus = 'pending' | 'paid'
 export type MemberGender = 'masculino' | 'femenino' | 'neutro'
+export type TerminationReason =
+  | 'absence_limit'
+  | 'manual'
+  | 'renuncia'
+  | 'fin_contrato'
+  | 'bajo_desempeno'
 export type DeductionMode = 'direct' | 'installments'
 export type DeductionStatus =
   | 'direct'
@@ -51,6 +57,8 @@ export interface Company {
   name: string
   /** Nombre en minúsculas sin espacios extra: clave de búsqueda case-insensitive en Mi Camello. */
   nameLowercase?: string
+  /** Tokens normalizados (nombre, dirección, etc.) para búsqueda por array-contains. */
+  searchTokens?: string[]
   contactEmail: string
   phone?: string
   planTier: PlanTier
@@ -103,8 +111,21 @@ export interface TerminationInfo {
   message: string
   gender: MemberGender
   variantId: string
-  reason: 'absence_limit' | 'manual'
+  reason: TerminationReason
   createdAt: number
+}
+
+/** Registro histórico de certificados laborales emitidos desde Oasis. */
+export interface LaborCertificate {
+  id: string
+  companyId: string
+  memberId: string
+  memberName: string
+  areaName: string
+  reason: TerminationReason | 'consulta'
+  effectiveMinutes?: number
+  issuedAt: number
+  issuedBy: string
 }
 
 export interface Member {

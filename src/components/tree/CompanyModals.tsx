@@ -22,6 +22,7 @@ import {
   createDeduction,
   createMember,
   recordAbsence,
+  recordCertificate,
   terminateMember,
 } from '../../lib/services'
 import { buildTerminationMessage } from '../../lib/messages'
@@ -36,6 +37,7 @@ import type {
   Deduction,
   Member,
   MemberGender,
+  TerminationReason,
 } from '../../lib/types'
 
 export function AddAreaModal({
@@ -594,6 +596,14 @@ export function AbsenceModal({
     try {
       const result = await recordAbsence(company, member, areaName, settings)
       if (result.terminated) {
+        await recordCertificate({
+          companyId: company.id,
+          memberId: member.id,
+          memberName: member.name,
+          areaName,
+          reason: 'absence_limit',
+          issuedBy: company.ownerUid,
+        }).catch(() => null)
         if (!printCertificate(result.member ?? member, company, areaName, { endAt: Date.now() })) downloadCertificate(result.member ?? member, company, areaName, { endAt: Date.now() })
         if (member.phone && result.message) openWhatsApp(member.phone, result.message)
         toast.error(
@@ -675,6 +685,7 @@ export function TerminateModal({
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [reason, setReason] = useState<TerminationReason>('manual')
 
   const preview = useMemo(() => {
     if (!member) return null
@@ -687,15 +698,26 @@ export function TerminateModal({
   }, [member, company.name, areaName])
 
   useEffect(() => {
-    if (open) setConfirm(false)
+    if (open) {
+      setConfirm(false)
+      setReason('manual')
+    }
   }, [open])
 
   const submit = async () => {
     if (!member) return
     setBusy(true)
     try {
-      const result = await terminateMember(company, member, areaName, 'manual')
+      const result = await terminateMember(company, member, areaName, reason)
       // Certificado Laboral automático + aviso empático por WhatsApp según género.
+      await recordCertificate({
+        companyId: company.id,
+        memberId: member.id,
+        memberName: member.name,
+        areaName,
+        reason,
+        issuedBy: company.ownerUid,
+      }).catch(() => null)
       if (!printCertificate(result.member ?? member, company, areaName, { endAt: Date.now() })) downloadCertificate(result.member ?? member, company, areaName, { endAt: Date.now() })
       if (member.phone && result.message) {
         openWhatsApp(member.phone, result.message)
@@ -756,6 +778,20 @@ export function TerminateModal({
             </p>
           </div>
         )}
+
+        <Field label="Motivo de la baja" htmlFor="terminate-reason">
+          <Select
+            id="terminate-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value as TerminationReason)}
+          >
+            <option value="manual">Despido / decisión administrativa</option>
+            <option value="renuncia">Renuncia voluntaria</option>
+            <option value="fin_contrato">Fin de contrato u obra</option>
+            <option value="bajo_desempeno">Bajo desempeño</option>
+            <option value="absence_limit">Límite de faltas</option>
+          </Select>
+        </Field>
 
         <div className="rounded-xl border border-line bg-surface2 px-3.5 py-3">
           <Toggle

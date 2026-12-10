@@ -21,7 +21,7 @@ import {
 import { resolvePlan } from './plans'
 import { buildTerminationMessage } from './messages'
 import { defaultTemplateDocs } from './templates'
-import { clamp, isTerminatedStatus, nameLowercaseOf, normalizeEmail, todayKey, uid } from './utils'
+import { clamp, isTerminatedStatus, nameLowercaseOf, normalizeEmail, searchTokensOf, todayKey, uid } from './utils'
 import type {
   Area,
   AttendanceRecord,
@@ -30,11 +30,13 @@ import type {
   Company,
   CompanySettings,
   Deduction,
+  LaborCertificate,
   Member,
   MemberGender,
   MemberStatus,
   PayrollRecord,
   PlanTier,
+  TerminationReason,
   TerminationResult,
   WhatsAppTemplate,
 } from './types'
@@ -200,6 +202,7 @@ export async function createCompany(
     ownerUid,
     name: companyName,
     nameLowercase: nameLowercaseOf(companyName),
+    searchTokens: searchTokensOf(companyName, input.address, input.contactEmail),
     contactEmail: normalizeEmail(input.contactEmail),
     phone: input.phone?.trim(),
     planTier: plan.tier,
@@ -245,6 +248,7 @@ export async function verifyCompany(company: Company): Promise<{ codesIssued: nu
   const active: Company = {
     ...company,
     nameLowercase: nameLowercaseOf(company.name),
+    searchTokens: searchTokensOf(company.name, company.address, company.contactEmail),
     status: 'active',
     activatedAt: timestamp,
     updatedAt: timestamp,
@@ -260,6 +264,7 @@ export async function verifyCompany(company: Company): Promise<{ codesIssued: nu
   } else {
     await updateDoc(doc(db, 'companies', company.id), {
       nameLowercase: nameLowercaseOf(company.name),
+      searchTokens: searchTokensOf(company.name, company.address, company.contactEmail),
       status: 'active',
       activatedAt: timestamp,
       updatedAt: timestamp,
@@ -314,6 +319,9 @@ export async function updateCompany(
 ): Promise<void> {
   const payload: Partial<Company> = { ...patch }
   if (patch.name !== undefined) payload.nameLowercase = nameLowercaseOf(patch.name)
+  if (patch.name !== undefined || patch.address !== undefined) {
+    payload.searchTokens = searchTokensOf(patch.name, patch.address, patch.contactEmail)
+  }
   if (isDemoSession()) {
     demoPatch('companies', companyId, payload)
     return
@@ -321,7 +329,7 @@ export async function updateCompany(
   await updateDoc(doc(db, 'companies', companyId), { ...payload, updatedAt: nowValue() })
 }
 
-const COMPANY_SUBCOLLECTIONS = ['areas', 'members', 'attendance', 'deductions', 'templates', 'settings', 'payments', 'geo_events'] as const
+const COMPANY_SUBCOLLECTIONS = ['areas', 'members', 'attendance', 'deductions', 'templates', 'settings', 'payments', 'certificates', 'geo_events'] as const
 
 /** Elimina la empresa, todas sus subcolecciones y desvincula a sus miembros de Mi Camello. */
 export async function deleteCompany(companyId: string): Promise<void> {
@@ -740,7 +748,7 @@ export async function terminateMember(
   company: Company,
   member: Member,
   areaName: string,
-  reason: 'absence_limit' | 'manual' = 'manual',
+  reason: TerminationReason = 'manual',
 ): Promise<TerminationResult> {
   const timestamp = nowValue()
   const generated = buildTerminationMessage({
@@ -776,6 +784,40 @@ export async function terminateMember(
     member: { ...member, ...patch } as Member,
     message: generated.message,
   }
+}
+
+export interface RecordCertificateInput {
+  companyId: string
+  memberId: string
+  memberName: string
+  areaName: string
+  reason: LaborCertificate['reason']
+  effectiveMinutes?: number
+  issuedBy: string
+}
+
+/** Guarda en `companies/{id}/certificates` cada certificado laboral emitido o consultado. */
+export async function recordCertificate(input: RecordCertificateInput): Promise<LaborCertificate> {
+  const certificate: LaborCertificate = {
+    id: uid('cert'),
+    companyId: input.companyId,
+    memberId: input.memberId,
+    memberName: input.memberName,
+    areaName: input.areaName,
+    reason: input.reason,
+    effectiveMinutes: input.effectiveMinutes,
+    issuedAt: nowValue(),
+    issuedBy: input.issuedBy,
+  }
+  if (isDemoSession()) {
+    demoInsert('certificates', certificate)
+    return certificate
+  }
+  await setDoc(
+    doc(db, 'companies', input.companyId, 'certificates', certificate.id),
+    certificate,
+  )
+  return certificate
 }
 
 export async function recordAbsence(

@@ -136,6 +136,13 @@ service cloud.firestore {
       allow create, update, delete: if isCompanyOwner(companyId);
     }
 
+    match /companies/{companyId}/certificates/{certificateId} {
+      allow read: if isCompanyOwner(companyId)
+        || (resource.data.memberId is string
+          && isMemberSelf(companyId, resource.data.memberId));
+      allow create, update, delete: if isCompanyOwner(companyId);
+    }
+
     match /companies/{companyId}/settings/{settingsId} {
       allow read: if isCompanyOwner(companyId);
       allow create, update, delete: if isCompanyOwner(companyId);

@@ -80,15 +80,36 @@ export function nameLowercaseOf(name: string): string {
   return (name ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
 }
 
-/** Búsqueda de empresas case-insensitive (y sin acentos): parcial por palabras. */
+/**
+ * Tokens de búsqueda para Firestore (array-contains): palabras normalizadas y sin
+ * acentos del nombre, la dirección y demás datos indexables de la empresa.
+ */
+export function searchTokensOf(...parts: Array<string | null | undefined>): string[] {
+  const tokens = new Set<string>()
+  for (const part of parts) {
+    foldText(part)
+      .split(/[^a-z0-9]+/)
+      .filter((token) => token.length >= 2)
+      .forEach((token) => tokens.add(token))
+  }
+  return [...tokens]
+}
+
+/** Búsqueda de empresas case-insensitive (y sin acentos): parcial por palabras o tokens. */
 export function companyMatchesSearch(
-  company: { name: string; nameLowercase?: string },
+  company: { name: string; nameLowercase?: string; searchTokens?: string[] },
   term: string,
 ): boolean {
   const query = foldText(term)
   if (!query) return true
-  const haystacks = [foldText(company.name), foldText(company.nameLowercase ?? nameLowercaseOf(company.name))]
-  return haystacks.some((haystack) => haystack.includes(query))
+  const haystacks = [
+    foldText(company.name),
+    foldText(company.nameLowercase ?? nameLowercaseOf(company.name)),
+    foldText((company.searchTokens ?? []).join(' ')),
+  ]
+  if (haystacks.some((haystack) => haystack.includes(query))) return true
+  const words = query.split(' ').filter(Boolean)
+  return words.every((word) => haystacks.some((haystack) => haystack.includes(word)))
 }
 
 export type AlphabetRange = 'all' | 'A-D' | 'E-H' | 'I-M' | 'N-R' | 'S-Z'

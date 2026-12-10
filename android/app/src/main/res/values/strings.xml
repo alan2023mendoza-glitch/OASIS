@@ -4,4 +4,5 @@
     <string name="title_activity_main">Oasis de Mi Camello</string>
     <string name="package_name">com.micamello.oasis</string>
     <string name="custom_url_scheme">com.micamello.oasis</string>
+    <string name="server_client_id">611357947586-1nspc5fg8rgc97ndcpi3v0bro1hn9b95.apps.googleusercontent.com</string>
 </resources>

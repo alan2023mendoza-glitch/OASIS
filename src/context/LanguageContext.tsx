@@ -37,7 +37,7 @@ const DICT: Record<string, { es: string; en: string }> = {
   terminate: { es: 'Despedir / Finalizar contrato', en: 'Terminate / End contract' },
   deleteCompany: { es: 'Eliminar empresa', en: 'Delete company' },
   saveChanges: { es: 'Guardar cambios', en: 'Save changes' },
-  connectedEncrypted: { es: 'Conexión Cifrada con App Mi Camello', en: 'Encrypted connection with Mi Camello app' },
+  connectedEncrypted: { es: 'Conexión Cifrada con App Mi Camello (Activa)', en: 'Encrypted connection with Mi Camello app (Active)' },
   realtimeSync: { es: 'Sincronización en tiempo real', en: 'Real-time sync' },
   live: { es: 'En vivo', en: 'Live' },
   activateLocation: { es: 'Activar ubicación', en: 'Enable location' },
