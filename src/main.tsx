@@ -27,8 +27,22 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 )
 
-// Registro del Service Worker para PWA y funcionamiento offline
-if ('serviceWorker' in navigator && (import.meta.env.PROD || window.location.protocol === 'https:')) {
+// Desactivar Service Worker dentro del APK nativo (Capacitor):
+// en Android WebView un SW provoca bucles de recarga, pantalla negra y parpadeo al iniciar.
+const isNative =
+  window.location.protocol === 'capacitor:' || (window as any).Capacitor?.isNativePlatform?.()
+
+if (isNative) {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => regs.forEach((r) => r.unregister()))
+      .catch((error) => {
+        console.warn('No se pudieron desregistrar los Service Workers en modo nativo:', error)
+      })
+  }
+} else if ('serviceWorker' in navigator && (import.meta.env.PROD || window.location.protocol === 'https:')) {
+  // Registro del Service Worker para PWA y funcionamiento offline (solo web)
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/sw.js', { scope: '/' })

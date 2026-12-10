@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { App as CapacitorApp } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
@@ -16,6 +16,81 @@ import { DeductionsPage } from './pages/DeductionsPage'
 import { PayrollPage } from './pages/PayrollPage'
 import { TemplatesPage } from './pages/TemplatesPage'
 import { RequestsPage } from './pages/RequestsPage'
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('ErrorBoundary capturó un error en Oasis de Mi Camello:', error, info)
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div
+          style={{
+            background: '#0D0F12',
+            color: '#FFFFFF',
+            minHeight: '100dvh',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+            textAlign: 'center',
+            fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+          }}
+        >
+          <h1 style={{ fontSize: '20px', margin: '0 0 12px' }}>Algo salió mal en Oasis de Mi Camello</h1>
+          <p style={{ color: '#A7ADB8', fontSize: '14px', margin: '0 0 16px', maxWidth: '480px' }}>
+            {this.state.error.message || 'Error inesperado al iniciar la aplicación.'}
+          </p>
+          {this.state.error.stack ? (
+            <pre
+              style={{
+                background: '#171A1F',
+                color: '#FF9A9A',
+                padding: '12px',
+                borderRadius: '8px',
+                fontSize: '11px',
+                textAlign: 'left',
+                maxWidth: '100%',
+                maxHeight: '35vh',
+                overflow: 'auto',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+              }}
+            >
+              {this.state.error.stack}
+            </pre>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            style={{
+              marginTop: '20px',
+              background: '#2ECC71',
+              color: '#0D0F12',
+              border: 'none',
+              borderRadius: '999px',
+              padding: '10px 22px',
+              fontSize: '14px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Reintentar
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
@@ -69,7 +144,7 @@ function AndroidBackHandler() {
 
 export function App() {
   return (
-    <>
+    <AppErrorBoundary>
       <AndroidBackHandler />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
@@ -96,6 +171,6 @@ export function App() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </>
+    </AppErrorBoundary>
   )
 }
