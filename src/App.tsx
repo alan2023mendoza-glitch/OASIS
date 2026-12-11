@@ -1,10 +1,9 @@
-import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { App as CapacitorApp } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
 import { useAuth } from './context/AuthContext'
 import { AppShell } from './components/layout/AppShell'
-import { SplashScreen } from './components/layout/SplashScreen'
 import { LoginPage } from './pages/auth/LoginPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { RegisterCompanyPage } from './pages/RegisterCompanyPage'
@@ -94,14 +93,9 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
 }
 
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth()
+  const { user } = useAuth()
 
-  if (loading) {
-    // Splash bancario oscuro persistente mientras Auth resuelve (nunca pantalla blanca).
-    // Con sesión cacheada, Auth/RequireAuth se resuelven antes de que termine la animación.
-    return <SplashScreen persist />
-  }
-
+  // Sin pantalla de carga: loading=false siempre; la sesión cacheada ya montó la UI.
   if (!user) return <Navigate to="/login" replace />
 
   return <>{children}</>
@@ -139,13 +133,10 @@ function AndroidBackHandler() {
 }
 
 export function App() {
-  // El splash se monta siempre sobre todo y se cierra solo a los 1.1s, sin esperar red
-  // ni Auth: con sesión cacheada la interfaz ya está montada detrás (modo avión incluido).
-  const [splashDone, setSplashDone] = useState(false)
-
+  // Apertura instantánea: sin splash ni pantallas de espera (0ms). Firebase
+  // sincroniza en segundo plano sobre los datos cacheados en localStorage.
   return (
     <AppErrorBoundary>
-      {!splashDone && <SplashScreen durationMs={1100} onFinish={() => setSplashDone(true)} />}
       <AndroidBackHandler />
       <Routes>
         <Route path="/login" element={<LoginPage />} />

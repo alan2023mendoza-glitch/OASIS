@@ -97,15 +97,24 @@ export function watchCompanySub<T>(
   }
 
   const ref = collection(db, 'companies', companyId, name)
-  const q =
-    name === 'attendance'
-      ? query(ref, where('date', '>=', ecuadorDateKey(Date.now() - 21 * 86400000)))
-      : ref
+  // Sin filtro de fecha en Firestore: los registros recién creados (timestamp
+  // pendiente) o sin campo `date` string también deben llegar. El filtro por
+  // día Ecuador (America/Guayaquil) se hace en el cliente con safeDate.
+  const q = ref
 
   return onSnapshot(
     q,
     (snapshot) => {
       let items = mapDocs<unknown>(snapshot.docs) as T[]
+      if (name === 'attendance') {
+        const cutoff = ecuadorDateKey(Date.now() - 21 * 86400000)
+        items = (items as AttendanceRecord[])
+          .map((record) => {
+            const derived = recordEcuadorDateKey(record as unknown as RawRecord)
+            return derived && derived !== record.date ? { ...record, date: derived } : record
+          })
+          .filter((record) => !record.date || record.date >= cutoff) as unknown as T[]
+      }
       if (name === 'templates') {
         items = ([...items] as WhatsAppTemplate[]).sort((a, b) => a.order - b.order) as unknown as T[]
       }
@@ -317,10 +326,38 @@ export function locationFromRecord(record: RawRecord): MemberLocation | null {
   }
 }
 
+/** Turno abierto en vivo tal como lo reporta Mi Camello en members/company_members. */
+function shiftFieldsFromRecord(record: RawRecord): Pick<Member, 'isWorking' | 'activeShift' | 'shiftStartedAt' | 'photoURL'> {
+  const nestedShift =
+    record.currentShift && typeof record.currentShift === 'object'
+      ? (record.currentShift as RawRecord)
+      : null
+  const started =
+    safeMillis(record.shiftStartedAt) ??
+    safeMillis(record.currentShiftStartedAt) ??
+    safeMillis(record.lastCheckInAt) ??
+    safeMillis(nestedShift?.startedAt) ??
+    safeMillis(nestedShift?.checkInAt) ??
+    safeMillis(nestedShift?.startTime)
+  return {
+    isWorking:
+      boolField(record, 'isWorking', 'working', 'onShift', 'inShift') ??
+      boolField(nestedShift, 'active', 'isWorking') ??
+      undefined,
+    activeShift:
+      boolField(record, 'activeShift', 'active_shift', 'shiftActive') ??
+      boolField(nestedShift, 'active', 'isWorking') ??
+      undefined,
+    shiftStartedAt: started,
+    photoURL: strField(record, 'photoURL', 'photoUrl', 'avatarUrl', 'imageUrl', 'avatar') ?? null,
+  }
+}
+
 function normalizeSubMember(raw: Member): Member {
   const record = raw as unknown as RawRecord
   const location = locationFromRecord(record) ?? raw.lastLocation ?? null
   const whatsapp = phoneFromRecord(record) || (raw.whatsapp ? normalizeEcuadorPhone(raw.whatsapp) : '')
+  const shift = shiftFieldsFromRecord(record)
   return {
     ...raw,
     name: raw.name ?? strField(record, 'displayName', 'workerName') ?? 'Trabajador',
@@ -328,6 +365,10 @@ function normalizeSubMember(raw: Member): Member {
     phone: isEmptyPhone(raw.phone) && whatsapp ? whatsapp : raw.phone,
     whatsapp: whatsapp || undefined,
     lastLocation: location,
+    isWorking: shift.isWorking ?? raw.isWorking,
+    activeShift: shift.activeShift ?? raw.activeShift,
+    shiftStartedAt: shift.shiftStartedAt ?? raw.shiftStartedAt ?? null,
+    photoURL: shift.photoURL ?? raw.photoURL ?? null,
   }
 }
 
@@ -361,6 +402,7 @@ function normalizeCompanyMember(docId: string, data: RawRecord, companyId: strin
     joinedAt: safeMillis(data.joinedAt) ?? createdAt,
     createdAt,
     lastLocation: locationFromRecord(data),
+    ...shiftFieldsFromRecord(data),
     notes: strField(data, 'notes') ?? '',
   }
 }
@@ -403,6 +445,12 @@ export function watchUnifiedMembers(
         if (!existing.whatsapp && link.whatsapp) existing.whatsapp = link.whatsapp
         if (!existing.workerUid && link.workerUid) existing.workerUid = link.workerUid
         if (!existing.areaId && link.areaId) existing.areaId = link.areaId
+        if (link.isWorking || link.activeShift) {
+          existing.isWorking = link.isWorking ?? existing.isWorking
+          existing.activeShift = link.activeShift ?? existing.activeShift
+        }
+        if (!existing.shiftStartedAt && link.shiftStartedAt) existing.shiftStartedAt = link.shiftStartedAt
+        if (!existing.photoURL && link.photoURL) existing.photoURL = link.photoURL
       } else if (link.status !== 'terminated' && link.status !== 'terminated_auto') {
         merged.set(link.id, { ...link })
       }
@@ -497,8 +545,12 @@ function normalizeLogMovement(
   companyId: string,
   memberByRef: Map<string, Member>,
 ): LiveMovement | null {
-  const dateKey = recordEcuadorDateKey(data)
-  if (!dateKey || dateKey !== ecuadorTodayKey()) return null
+  // Filtro de día en el cliente (Ecuador, safeDate). Un registro recién creado
+  // con timestamp pendiente (serverTimestamp aún null en caché local) no trae
+  // fecha derivable: se asume de hoy para que nunca quede fuera de "Ver asistencias".
+  const derivedKey = recordEcuadorDateKey(data)
+  const dateKey = derivedKey ?? ecuadorTodayKey()
+  if (dateKey !== ecuadorTodayKey()) return null
   const memberId =
     strField(data, 'memberId', 'member_id', 'workerUid', 'uid', 'userId') ?? ''
   const member =
@@ -507,7 +559,9 @@ function normalizeLogMovement(
       (item) =>
         item.workerUid === memberId ||
         (strField(data, 'email', 'workerEmail') &&
-          normalizeEmail(item.email) === normalizeEmail(strField(data, 'email', 'workerEmail'))),
+          normalizeEmail(item.email) === normalizeEmail(strField(data, 'email', 'workerEmail'))) ||
+        (strField(data, 'memberName', 'workerName', 'displayName', 'name') &&
+          foldText(item.name) === foldText(strField(data, 'memberName', 'workerName', 'displayName', 'name'))),
     )
   const type =
     strField(data, 'type', 'action', 'event', 'eventType', 'kind', 'status', 'movement') ?? 'movimiento'
@@ -525,7 +579,7 @@ function normalizeLogMovement(
     areaId: strField(data, 'areaId') ?? member?.areaId ?? null,
     type,
     dateKey,
-    timeLabel: at !== null ? ecuadorTimeLabel(at) : (strField(data, 'time', 'checkIn', 'checkOut') ?? '—'),
+    timeLabel: at !== null ? ecuadorTimeLabel(at) : (strField(data, 'time', 'checkIn', 'checkOut') ?? 'Ahora'),
     at,
     checkIn: strField(data, 'checkIn') ?? null,
     checkOut: strField(data, 'checkOut') ?? null,
@@ -698,11 +752,10 @@ export function watchLiveMovements(
         emit()
       },
     ),
+    // Sin where por fecha: el día Ecuador se filtra en el cliente (safeDate),
+    // así los turnos recién abiertos también aparecen al instante.
     onSnapshot(
-      query(
-        collection(db, 'companies', companyId, 'attendance'),
-        where('date', '>=', ecuadorDateKey(Date.now() - 21 * 86400000)),
-      ),
+      collection(db, 'companies', companyId, 'attendance'),
       (snapshot) => {
         records = mapDocs<AttendanceRecord>(snapshot.docs)
         emit()

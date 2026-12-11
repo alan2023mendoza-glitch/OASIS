@@ -36,7 +36,7 @@ export function useCompanyContext(): CompanyOutletContext {
 
 export function CompanyLayout() {
   const { companyId } = useParams<{ companyId: string }>()
-  const { companies, getBundle, loading, pendingRequests } = useData()
+  const { companies, getBundle, pendingRequests } = useData()
   const toast = useToast()
   const { t } = useLanguage()
   const location = useLocation()
@@ -45,19 +45,6 @@ export function CompanyLayout() {
 
   const company = companies.find((item) => item.id === companyId)
   const bundle = company ? getBundle(company.id) : null
-
-  if (loading) {
-    return (
-      <div className="space-y-4">
-        <div className="card p-6">
-          <div className="skeleton h-6 w-56" />
-          <div className="mt-3 skeleton h-3 w-80" />
-        </div>
-        <div className="skeleton h-12 w-full" />
-        <div className="skeleton h-48 w-full" />
-      </div>
-    )
-  }
 
   if (!company) {
     return (

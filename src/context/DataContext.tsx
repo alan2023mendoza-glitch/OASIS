@@ -92,7 +92,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [companies, setCompanies] = useState<Company[]>(() => seedCompaniesFromCache())
   const [bundles, setBundles] = useState<Record<string, CompanyBundle>>(() => seedBundlesFromCache())
   const [pendingRequests, setPendingRequests] = useState<CodeRequest[]>([])
-  const [loading, setLoading] = useState<boolean>(() => seedCompaniesFromCache().length === 0 && !isDemoSession())
+  // Apertura instantánea (0ms): loading = false desde el primer fotograma;
+  // companies/bundles ya se sembraron desde oasis_cache_* en los useState de arriba.
+  const [loading, setLoading] = useState<boolean>(false)
 
   // Espejo en localStorage (oasis_cache_*): al abrir sin internet, companies/areas/
   // members/attendance se cargan al instante desde aquí y Firestore los refresca al volver.

@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   CalendarDays,
+  ChevronDown,
   Clock3,
   Edit3,
+  Map as MapIcon,
   Plus,
   Search,
   ShieldAlert,
@@ -26,6 +28,8 @@ import { WhatsAppAutomationPanel } from '../components/whatsapp/WhatsAppAutomati
 import { PendingSyncBadge } from '../components/offline/PendingSyncBadge'
 import { deleteAttendance, saveAttendance } from '../lib/services'
 import { movementCategory } from '../lib/dataSource'
+import { LiveMap, type LiveMapMarker } from '../components/maps/LiveMap'
+import { ecuadorDateKey, ecuadorTimeLabel } from '../lib/dateUtils'
 import { isPointInsideGeofence } from '../lib/geofence'
 import {
   ALPHABET_LETTERS,
@@ -38,7 +42,7 @@ import {
   matchesAlphabet,
   todayKey,
 } from '../lib/utils'
-import type { AttendanceKind, AttendanceRecord, AttendanceSource, LiveMovement } from '../lib/types'
+import type { AttendanceKind, AttendanceRecord, AttendanceSource, LiveMovement, Member } from '../lib/types'
 
 function minutesBetween(checkIn: string, checkOut: string): number {
   if (!checkIn || !checkOut) return 0
@@ -78,6 +82,10 @@ export function AttendancePage() {
   const bundle = getBundle(company.id)
   const [searchParams, setSearchParams] = useSearchParams()
   const tableRef = useRef<HTMLDivElement | null>(null)
+  const mapSectionRef = useRef<HTMLDivElement | null>(null)
+  const [mapOpen, setMapOpen] = useState(false)
+  const [mapFocusId, setMapFocusId] = useState<string | null>(null)
+  const [mapFocusSignal, setMapFocusSignal] = useState(0)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<AttendanceRecord | null>(null)
@@ -178,7 +186,7 @@ export function AttendancePage() {
   )
 
   const todayRecords = recordsInArea.filter((record) => record.date === today)
-  const todayEffective = todayRecords.reduce((total, record) => total + record.effectiveMinutes, 0)
+  const todayEffectiveRecords = todayRecords.reduce((total, record) => total + record.effectiveMinutes, 0)
   const absences = recordsInArea.filter((record) => record.kind === 'absence').length
   const totalNonWorked = todayRecords.reduce((total, record) => total + record.nonWorkedMinutes, 0)
 
@@ -255,6 +263,143 @@ export function AttendancePage() {
     return synthesized.filter(matchesSearch)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bundle.movements, todayRecords, areaFilter, search, memberByRef, memberById, today])
+
+  // Trabajadores en turno AHORA: nunca esperar el cierre de la jornada para mostrarlos.
+  // Basta isWorking/activeShift en members, un registro abierto (checkIn sin checkOut),
+  // una entrada de hoy en attendance_logs sin salida posterior, o lastLocation de hoy.
+  const liveWorkers = useMemo(() => {
+    const nowMs = Date.now()
+    const nowLabel = ecuadorTimeLabel(nowMs).slice(0, 5)
+    const movementsToday = (bundle.movements ?? []).filter((m) => m.dateKey === today)
+    const rows: Array<{
+      member: Member
+      entryLabel: string
+      effectiveMinutes: number
+      areaName: string | null
+      inside: boolean | null
+      onShift: boolean
+    }> = []
+    for (const member of filteredMembers) {
+      const memberRecords = todayRecords.filter(
+        (record) => record.memberId === member.id && record.kind === 'workday',
+      )
+      const openRecord = memberRecords.find((record) => record.checkIn && !record.checkOut)
+      const latestRecord = memberRecords[memberRecords.length - 1]
+      const memberMovements = movementsToday.filter(
+        (movement) => (memberByRef.get(movement.memberId)?.id ?? movement.memberId) === member.id,
+      )
+      const entryMovement = [...memberMovements]
+        .filter((movement) => movementCategory(movement.type) === 'entry')
+        .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0]
+      const exitAfterEntry =
+        entryMovement?.at != null &&
+        memberMovements.some(
+          (movement) =>
+            movementCategory(movement.type) === 'exit' && movement.at != null && movement.at >= entryMovement.at!,
+        )
+      const loc = member.lastLocation
+      const locationToday = !!loc?.updatedAt && ecuadorDateKey(loc.updatedAt) === today
+      const flagged = Boolean(member.isWorking || member.activeShift)
+      const onShift =
+        flagged || Boolean(openRecord) || Boolean(entryMovement && !exitAfterEntry) || locationToday
+      if (!onShift) continue
+
+      const shiftStartedAt = member.shiftStartedAt ?? undefined
+      const entryLabel =
+        openRecord?.checkIn ??
+        latestRecord?.checkIn ??
+        (shiftStartedAt ? ecuadorTimeLabel(shiftStartedAt) : null) ??
+        entryMovement?.timeLabel ??
+        '—'
+      let accumulated = 0
+      if (openRecord?.checkIn) accumulated = minutesBetween(openRecord.checkIn, nowLabel)
+      else if (shiftStartedAt) accumulated = Math.max(0, Math.floor((nowMs - shiftStartedAt) / 60000))
+      else if (entryMovement?.at != null) accumulated = Math.max(0, Math.floor((nowMs - entryMovement.at) / 60000))
+      const recorded = openRecord?.effectiveMinutes ?? latestRecord?.effectiveMinutes ?? 0
+      const effectiveMinutes = Math.max(recorded, accumulated)
+      const inside =
+        loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lng)
+          ? typeof loc.insideGeofence === 'boolean'
+            ? loc.insideGeofence
+            : isPointInsideGeofence(loc.lat, loc.lng, company, {
+                radiusM: bundle.settings?.perimeterRadiusM,
+              })
+          : null
+      rows.push({
+        member,
+        entryLabel,
+        effectiveMinutes,
+        areaName: bundle.areas.find((area) => area.id === member.areaId)?.name ?? null,
+        inside,
+        onShift: flagged || Boolean(openRecord) || Boolean(entryMovement && !exitAfterEntry),
+      })
+    }
+    return rows.sort((a, b) => a.member.name.localeCompare(b.member.name, 'es'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredMembers, todayRecords, bundle.movements, memberByRef, today, company, bundle.settings?.perimeterRadiusM, bundle.areas])
+
+  // Contadores del día: incluyen turnos abiertos (logs/members), no solo jornadas cerradas.
+  const todayWorkerIds = useMemo(() => {
+    const ids = new Set<string>()
+    todayRecords.forEach((record) => ids.add(record.memberId))
+    ;(bundle.movements ?? [])
+      .filter((movement) => movement.dateKey === today)
+      .forEach((movement) => {
+        const canonical = memberByRef.get(movement.memberId)?.id ?? movement.memberId
+        const member = memberByRef.get(movement.memberId)
+        if (canonical && (areaFilter === 'all' || (movement.areaId ?? member?.areaId) === areaFilter)) {
+          ids.add(canonical)
+        }
+      })
+    liveWorkers.forEach((row) => ids.add(row.member.id))
+    return ids
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todayRecords, bundle.movements, memberByRef, today, areaFilter, liveWorkers])
+
+  const recordsTodayCount = todayWorkerIds.size
+  const todayEffective =
+    todayEffectiveRecords +
+    liveWorkers.reduce((sum, row) => {
+      const open = todayRecords.find(
+        (record) => record.memberId === row.member.id && record.checkIn && !record.checkOut,
+      )
+      return sum + Math.max(0, row.effectiveMinutes - (open?.effectiveMinutes ?? 0))
+    }, 0)
+
+  // Pines del mapa en vivo (filtrados por el chip de área activo).
+  const mapMarkers = useMemo<LiveMapMarker[]>(() => {
+    const markers: LiveMapMarker[] = []
+    for (const member of filteredMembers) {
+      const loc = member.lastLocation
+      if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) continue
+      markers.push({
+        id: member.id,
+        name: member.name,
+        photoURL: member.photoURL ?? null,
+        lat: loc.lat,
+        lng: loc.lng,
+        inside:
+          typeof loc.insideGeofence === 'boolean'
+            ? loc.insideGeofence
+            : isPointInsideGeofence(loc.lat, loc.lng, company, {
+                radiusM: bundle.settings?.perimeterRadiusM,
+              }),
+        signalLabel: loc.updatedAt ? ecuadorTimeLabel(loc.updatedAt) : 'Sin señal',
+        areaName: bundle.areas.find((area) => area.id === member.areaId)?.name ?? null,
+      })
+    }
+    return markers
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredMembers, company, bundle.settings?.perimeterRadiusM, bundle.areas])
+
+  const focusWorkerOnMap = (memberId: string) => {
+    setMapFocusId(memberId)
+    setMapFocusSignal((value) => value + 1)
+    setMapOpen(true)
+    requestAnimationFrame(() =>
+      mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+    )
+  }
 
   const applyMetric = (metric: MetricFilter) => {
     setMetricFilter(metric)
@@ -403,7 +548,7 @@ export function AttendancePage() {
     icon: typeof CalendarDays
     tone: string
   }> = [
-    { id: 'records-today', label: t('recordsToday'), value: String(todayRecords.length), icon: CalendarDays, tone: 'text-accent-green' },
+    { id: 'records-today', label: t('recordsToday'), value: String(recordsTodayCount), icon: CalendarDays, tone: 'text-accent-green' },
     { id: 'effective', label: t('effectiveToday'), value: formatMinutes(todayEffective), icon: Clock3, tone: 'text-accent-green' },
     { id: 'nonworked', label: t('notWorked'), value: formatMinutes(totalNonWorked), icon: TimerOff, tone: 'text-accent-red' },
     { id: 'absences', label: t('absences'), value: String(absences), icon: UserX, tone: 'text-accent-amber' },
@@ -428,46 +573,6 @@ export function AttendancePage() {
       </div>
 
       <WhatsAppAutomationPanel company={company} />
-
-      {/* Chips de áreas: filtran tarjetas, contadores GPS y movimientos al instante. */}
-      <div className="space-y-2">
-        <p className="label">Áreas de {company.name}</p>
-        <div className="hide-scrollbar flex gap-2 overflow-x-auto pb-1">
-          <button
-            type="button"
-            onClick={() => applyArea('all')}
-            aria-pressed={areaFilter === 'all'}
-            className={`shrink-0 rounded-full border px-3.5 py-2 text-[11px] font-bold transition ${
-              areaFilter === 'all'
-                ? 'border-[#10B981] bg-[#10B981] text-[#0D0F12]'
-                : 'border-line bg-surface2 text-muted hover:text-content'
-            }`}
-          >
-            Todas las áreas
-            <span className="ml-1.5 opacity-70">{members.length}</span>
-          </button>
-          {areaOptions.map((area) => {
-            const count = members.filter((member) => member.areaId === area.id).length
-            const active = areaFilter === area.id
-            return (
-              <button
-                key={area.id}
-                type="button"
-                onClick={() => applyArea(active ? 'all' : area.id)}
-                aria-pressed={active}
-                className={`shrink-0 rounded-full border px-3.5 py-2 text-[11px] font-bold uppercase tracking-wide transition ${
-                  active
-                    ? 'border-[#10B981] bg-[#10B981] text-[#0D0F12]'
-                    : 'border-line bg-surface2 text-muted hover:border-accent-green/50 hover:text-content'
-                }`}
-              >
-                {area.name}
-                <span className="ml-1.5 opacity-70">{count}</span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {metricCards.map((card) => (
@@ -513,6 +618,86 @@ export function AttendancePage() {
         <span className="text-[10px] text-muted">
           Ubicación sincronizada desde Mi Camello · tolerancia GPS ±4 m en el borde.
         </span>
+        <button
+          type="button"
+          onClick={() => setMapOpen((value) => !value)}
+          aria-expanded={mapOpen}
+          className="inline-flex items-center gap-1.5 rounded-full border border-accent-green/40 bg-accent-green/10 px-3 py-1.5 text-[11px] font-bold text-accent-green transition hover:bg-accent-green/20"
+        >
+          <MapIcon className="h-3.5 w-3.5" />
+          Ver mapa en tiempo real
+          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${mapOpen ? 'rotate-180' : ''}`} />
+        </button>
+        {mapOpen && (
+          <div ref={mapSectionRef} className="w-full scroll-mt-24 pt-1">
+            <LiveMap
+              company={company}
+              radiusM={perimeterRadiusM}
+              markers={mapMarkers}
+              focusMemberId={mapFocusId}
+              focusSignal={mapFocusSignal}
+            />
+            <p className="pt-2 text-[10px] text-muted">
+              {mapMarkers.length} trabajador(es) con GPS en el área seleccionada · toca un trabajador
+              en la lista para centrar el mapa en su ubicación.
+            </p>
+          </div>
+        )}
+      </Card>
+
+      {/* Trabajadores en turno ahora (antes del cierre de jornada). */}
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
+          <h3 className="text-sm font-semibold text-content">Trabajando ahora / En turno</h3>
+          <Badge tone="green">{liveWorkers.length} en turno</Badge>
+          <span className="text-[10px] text-muted">toca un trabajador para verlo en el mapa</span>
+        </div>
+        {liveWorkers.length === 0 ? (
+          <p className="px-4 py-5 text-[11px] text-muted sm:px-5">
+            Nadie en turno en el área seleccionada. Cuando un trabajador inicie turno en Mi Camello
+            aparecerá aquí al instante, incluso antes de cerrar su jornada.
+          </p>
+        ) : (
+          <ul className="divide-line">
+            {liveWorkers.map((row) => (
+              <li key={row.member.id}>
+                <button
+                  type="button"
+                  onClick={() => focusWorkerOnMap(row.member.id)}
+                  className="flex w-full flex-wrap items-center gap-2.5 px-4 py-2.5 text-left transition hover:bg-surface2/60 sm:px-5"
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-line bg-surface2 text-[10px] font-bold text-content">
+                    {row.member.photoURL ? (
+                      <img src={row.member.photoURL} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      initials(row.member.name)
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block max-w-[220px] truncate text-xs font-semibold text-content">
+                      {row.member.name}
+                    </span>
+                    <span className="block text-[10px] text-muted">
+                      {row.areaName ?? 'Sin área'} · Entrada {row.entryLabel} · {formatMinutes(row.effectiveMinutes)} efectivos
+                    </span>
+                  </span>
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      row.inside === null
+                        ? 'text-muted'
+                        : row.inside
+                          ? 'text-accent-green'
+                          : 'text-accent-red'
+                    }`}
+                  >
+                    {row.inside === null ? 'Sin GPS' : row.inside ? 'Dentro del área' : 'Fuera de perímetro'}
+                  </span>
+                  <Badge tone="green">{row.onShift ? 'Trabajando ahora' : 'En turno'}</Badge>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </Card>
 
       {/* Movimientos de hoy desde Mi Camello (filtrados por el chip de área activo). */}
@@ -544,7 +729,12 @@ export function AttendancePage() {
                       ? 'amber'
                       : 'neutral'
               return (
-                <li key={movement.id} className="flex flex-wrap items-center gap-2.5 px-4 py-2.5 sm:px-5">
+                <li
+                  key={movement.id}
+                  onClick={() => member && focusWorkerOnMap(member.id)}
+                  title={member ? 'Ver en el mapa en tiempo real' : undefined}
+                  className={`flex flex-wrap items-center gap-2.5 px-4 py-2.5 sm:px-5 ${member ? 'cursor-pointer transition hover:bg-surface2/60' : ''}`}
+                >
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface2 text-[9px] font-bold text-content">
                     {initials(name)}
                   </span>
@@ -596,6 +786,43 @@ export function AttendancePage() {
                   </button>
                 ))}
               </div>
+            </div>
+            {/* Chips de áreas junto a Todos/Jornadas/Faltas: filtran contadores, mapa y lista en turno. */}
+            <div className="hide-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="label mr-1 shrink-0">Áreas</span>
+              <button
+                type="button"
+                onClick={() => applyArea('all')}
+                aria-pressed={areaFilter === 'all'}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
+                  areaFilter === 'all'
+                    ? 'border-[#10B981] bg-[#10B981] text-[#0D0F12]'
+                    : 'border-line bg-surface2 text-muted hover:text-content'
+                }`}
+              >
+                Todas las áreas
+                <span className="ml-1.5 opacity-70">{members.length}</span>
+              </button>
+              {areaOptions.map((area) => {
+                const count = members.filter((member) => member.areaId === area.id).length
+                const active = areaFilter === area.id
+                return (
+                  <button
+                    key={area.id}
+                    type="button"
+                    onClick={() => applyArea(active ? 'all' : area.id)}
+                    aria-pressed={active}
+                    className={`shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide transition ${
+                      active
+                        ? 'border-[#10B981] bg-[#10B981] text-[#0D0F12]'
+                        : 'border-line bg-surface2 text-muted hover:border-accent-green/50 hover:text-content'
+                    }`}
+                  >
+                    {area.name}
+                    <span className="ml-1.5 opacity-70">{count}</span>
+                  </button>
+                )
+              })}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="label mr-1">Abecedario</span>
@@ -680,7 +907,12 @@ export function AttendancePage() {
                                 })
                             : null
                           return (
-                            <tr key={record.id} className="transition hover:bg-surface2/60">
+                            <tr
+                              key={record.id}
+                              onClick={() => focusWorkerOnMap(record.memberId)}
+                              title="Ver en el mapa en tiempo real"
+                              className="cursor-pointer transition hover:bg-surface2/60"
+                            >
                               <td className="px-3 py-2.5">
                                 <div className="flex items-center gap-2">
                                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-surface2 text-[9px] font-bold text-content">
@@ -719,7 +951,7 @@ export function AttendancePage() {
                                   <span className="mt-1 block text-[10px] text-muted">Sin señal GPS</span>
                                 )}
                               </td>
-                              <td className="whitespace-nowrap px-3 py-2.5">
+                              <td className="whitespace-nowrap px-3 py-2.5" onClick={(event) => event.stopPropagation()}>
                                 <div className="flex items-center gap-1">
                                   <Button size="icon-sm" variant="ghost" onClick={() => openEdit(record)} aria-label="Editar">
                                     <Edit3 className="h-3.5 w-3.5" />

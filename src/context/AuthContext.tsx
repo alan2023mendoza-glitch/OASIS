@@ -90,9 +90,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const cached = readCachedSession()
     return cached ? { ...cached } : null
   })
-  const [loading, setLoading] = useState<boolean>(
-    () => !isDemoSession() && !readCachedSession(),
-  )
+  // Apertura instantánea (0ms): loading = false desde el primer fotograma.
+  // La sesión se leyó de oasis_last_user/localStorage arriba; Firebase sincroniza en segundo plano.
+  const [loading, setLoading] = useState<boolean>(false)
   const [geoStatus, setGeoStatus] = useState<GeoPermission>('prompt')
   const [geoError, setGeoError] = useState<string | null>(null)
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null)
@@ -189,13 +189,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       console.warn('No se pudo completar el redirect de autenticación', error)
     })
 
-    // Red de seguridad offline: si Firebase Auth tarda más de 2.5s en responder
-    // (sin red y sin caché de sesión), se libera el loading hacia el login en
-    // lugar de quedar bloqueado. Con sesión cacheada el loading ya inició en false.
-    const safetyTimer = window.setTimeout(() => {
-      if (active) setLoading(false)
-    }, 2500)
-
     const unsubscribe = onAuthStateChanged(
       auth,
       (firebaseUser) => {
@@ -216,7 +209,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       active = false
-      window.clearTimeout(safetyTimer)
       unsubscribe()
     }
   }, [startAdminSession])

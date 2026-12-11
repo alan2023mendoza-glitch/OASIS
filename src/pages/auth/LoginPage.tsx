@@ -16,7 +16,6 @@ import { useAuth } from '../../context/AuthContext'
 import { useLanguage } from '../../context/LanguageContext'
 import { Button } from '../../components/ui/Button'
 import { BrandMark } from '../../components/BrandMark'
-import { SplashScreen } from '../../components/layout/SplashScreen'
 
 const FEATURES = [
   {
@@ -42,14 +41,10 @@ const FEATURES = [
 ]
 
 export function LoginPage() {
-  const { user, signInWithGoogle, enterDemo, firebaseConfigured, loading } = useAuth()
+  const { user, signInWithGoogle, enterDemo, firebaseConfigured } = useAuth()
   const { lang, toggleLang, t } = useLanguage()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  if (loading) {
-    return <SplashScreen persist />
-  }
 
   if (user) return <Navigate to="/" replace />
 

@@ -14,7 +14,7 @@ export const OASIS_CACHE_KEYS = {
   members: 'oasis_cache_members',
   attendance: 'oasis_cache_attendance',
   areas: 'oasis_cache_areas',
-  session: 'oasis_cache_session',
+  session: 'oasis_last_user',
 } as const
 
 export const OFFLINE_QUEUE_KEY = 'offlineSyncQueue'
@@ -119,7 +119,10 @@ export interface CachedSession {
 }
 
 export function readCachedSession(): CachedSession | null {
-  const raw = readCache<unknown>(OASIS_CACHE_KEYS.session, null)
+  // Apertura instantánea: lee oasis_last_user (y la clave anterior por compatibilidad).
+  const raw =
+    readCache<unknown>(OASIS_CACHE_KEYS.session, null) ??
+    readCache<unknown>('oasis_cache_session', null)
   if (!raw || typeof raw !== 'object') return null
   const s = raw as Record<string, unknown>
   if (typeof s.uid !== 'string' || !s.uid) return null
@@ -133,8 +136,10 @@ export function readCachedSession(): CachedSession | null {
 }
 
 export function cacheSession(session: CachedSession | null): void {
-  if (!session) removeCache(OASIS_CACHE_KEYS.session)
-  else writeCache(OASIS_CACHE_KEYS.session, session)
+  if (!session) {
+    removeCache(OASIS_CACHE_KEYS.session)
+    removeCache('oasis_cache_session')
+  } else writeCache(OASIS_CACHE_KEYS.session, session)
 }
 
 /* ------------------------- Cola offlineSyncQueue ------------------------- */

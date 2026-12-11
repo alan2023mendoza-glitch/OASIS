@@ -38,7 +38,7 @@ interface ActionState {
 }
 
 export function CompanyTree({ companies: companiesProp }: { companies?: Company[] } = {}) {
-  const { companies: allCompanies, bundles, loading, getBundle } = useData()
+  const { companies: allCompanies, bundles, getBundle } = useData()
   const companies = companiesProp ?? allCompanies
   const { user } = useAuth()
   const toast = useToast()
@@ -121,20 +121,6 @@ export function CompanyTree({ companies: companiesProp }: { companies?: Company[
     })
     return { active, standby, pendingDeductions }
   }, [companies, getBundle, bundles])
-
-  if (loading) {
-    return (
-      <div className="space-y-3">
-        {[0, 1].map((index) => (
-          <div key={index} className="card p-5">
-            <div className="skeleton h-5 w-48" />
-            <div className="mt-3 skeleton h-3 w-72" />
-            <div className="mt-5 skeleton h-24 w-full" />
-          </div>
-        ))}
-      </div>
-    )
-  }
 
   if (companies.length === 0) {
     return (

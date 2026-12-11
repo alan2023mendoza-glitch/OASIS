@@ -185,6 +185,13 @@ export interface Member {
   termination?: TerminationInfo | null
   /** Última ubicación conocida del trabajador (sincronizada desde Mi Camello). */
   lastLocation?: MemberLocation | null
+  /** Foto del trabajador en Mi Camello (avatar del marcador del mapa en vivo). */
+  photoURL?: string | null
+  /** Turno en vivo reportado por Mi Camello: tiene jornada abierta ahora. */
+  isWorking?: boolean
+  activeShift?: boolean
+  /** Inicio del turno abierto (epoch ms/Timestamp serializable), si Mi Camello lo reporta. */
+  shiftStartedAt?: number | null
   notes?: string
 }
 
