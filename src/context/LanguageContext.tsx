@@ -54,7 +54,7 @@ const DICT: Record<string, { es: string; en: string }> = {
   openArea: { es: 'Abrir área', en: 'Open area' },
   backToPanel: { es: 'Volver al panel', en: 'Back to panel' },
   companyNotFound: { es: 'Empresa no encontrada', en: 'Company not found' },
-  loading: { es: 'Cargando Oasis…', en: 'Loading Oasis…' },
+  loading: { es: 'Oasis de Mi Camello', en: 'Oasis de Mi Camello' },
   signInGoogle: { es: 'Continuar con Google', en: 'Continue with Google' },
 }
 

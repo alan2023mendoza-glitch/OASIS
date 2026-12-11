@@ -142,6 +142,13 @@ export interface LaborCertificate {
   issuedBy: string
 }
 
+export interface MemberLocation extends GeoPoint {
+  accuracy?: number
+  updatedAt?: number
+  /** Mi Camello puede reportar dentro/fuera ya calculado desde el trabajador. */
+  insideGeofence?: boolean | null
+}
+
 export interface Member {
   id: string
   companyId: string
@@ -150,6 +157,8 @@ export interface Member {
   name: string
   email: string
   phone?: string
+  /** WhatsApp normalizado `+5939XXXXXXXX` (espejo de `phone` para Mi Camello). */
+  whatsapp?: string
   /** Cédula / documento (extraído del CV si se subió). */
   cedula?: string
   /** Cargo / puesto (extraído del CV si se subió). */
@@ -175,7 +184,7 @@ export interface Member {
   terminatedAt?: number | null
   termination?: TerminationInfo | null
   /** Última ubicación conocida del trabajador (sincronizada desde Mi Camello). */
-  lastLocation?: (GeoPoint & { accuracy?: number; updatedAt?: number }) | null
+  lastLocation?: MemberLocation | null
   notes?: string
 }
 
@@ -287,11 +296,39 @@ export interface PayrollRecord {
   updatedAt?: number
 }
 
+/** Movimiento unificado en vivo (attendance_logs de Mi Camello + companies/{id}/attendance). */
+export interface LiveMovement {
+  id: string
+  source: 'attendance_logs' | 'companies_attendance'
+  companyId: string
+  memberId: string
+  workerUid?: string | null
+  memberName?: string
+  email?: string
+  areaId?: string | null
+  /** Tipo crudo reportado: entry/exit/pause/check_in/check_out/inside/outside/workday… */
+  type: string
+  /** yyyy-MM-dd en America/Guayaquil (derivado con safeDate). */
+  dateKey: string
+  /** Hora exacta HH:mm:ss en Ecuador. */
+  timeLabel: string
+  at: number | null
+  checkIn?: string | null
+  checkOut?: string | null
+  effectiveMinutes?: number
+  note?: string
+  lat?: number | null
+  lng?: number | null
+  insideGeofence?: boolean | null
+}
+
 export interface CompanyBundle {
   areas: Area[]
   members: Member[]
   settings: CompanySettings | null
   attendance: AttendanceRecord[]
+  /** Movimientos de hoy (Ecuador) desde Mi Camello, unificados y ordenados desc. */
+  movements: LiveMovement[]
   deductions: Deduction[]
   templates: WhatsAppTemplate[]
   payments: PayrollRecord[]

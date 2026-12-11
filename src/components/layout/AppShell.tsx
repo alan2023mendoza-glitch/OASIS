@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { GeoGate } from './GeoGate'
+import { PendingSyncBadge } from '../offline/PendingSyncBadge'
 import { cn } from '../../lib/utils'
 
 export function AppShell() {
@@ -32,6 +33,10 @@ export function AppShell() {
         </main>
       </div>
       <GeoGate />
+      {/* En móvil el badge de sincronización va fijo (en sm+ vive en el Topbar). */}
+      <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] right-3 z-40 sm:hidden">
+        <PendingSyncBadge />
+      </div>
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CalendarClock,
@@ -21,6 +21,7 @@ import {
   createArea,
   createDeduction,
   createMember,
+  lookupWhatsAppByEmailOrName,
   recordAbsence,
   recordCertificate,
   terminateMember,
@@ -28,7 +29,7 @@ import {
 import { buildTerminationMessage } from '../../lib/messages'
 import { parseCVFile } from '../../lib/cv'
 import { downloadCertificate, printCertificate } from '../../lib/certificate'
-import { openWhatsApp } from '../../lib/whatsapp'
+import { isEmptyPhone, normalizeEcuadorPhone, openWhatsApp } from '../../lib/whatsapp'
 import { formatMoney, formatMinutes , isTerminatedStatus} from '../../lib/utils'
 import type {
   Area,
@@ -145,6 +146,8 @@ export function AddMemberModal({
   const [hourlyRate, setHourlyRate] = useState('')
   const [cvFileName, setCvFileName] = useState('')
   const [cvNote, setCvNote] = useState('')
+  const [whatsappNote, setWhatsappNote] = useState('')
+  const whatsappLookupKeyRef = useRef('')
   const [gender, setGender] = useState<MemberGender>('neutro')
   const [areaId, setAreaId] = useState(defaultAreaId ?? '')
   const [notes, setNotes] = useState('')
@@ -181,6 +184,8 @@ export function AddMemberModal({
       setHourlyRate('')
       setCvFileName('')
       setCvNote('')
+      setWhatsappNote('')
+      whatsappLookupKeyRef.current = ''
       setGender('neutro')
       setAreaId(defaultAreaId ?? areas[0]?.id ?? '')
       setNotes('')
@@ -197,10 +202,33 @@ export function AddMemberModal({
       let filled = 0
       if (parsed.name) { setName(parsed.name); filled += 1 }
       if (parsed.email) { setEmail(parsed.email); filled += 1 }
-      if (parsed.phone) { setPhone(parsed.phone); filled += 1 }
+      // parseCVFile ya normaliza el móvil EC del documento a +5939XXXXXXXX.
+      const cvWhatsapp = normalizeEcuadorPhone(parsed.phone ?? '')
+      if (cvWhatsapp) { setPhone(cvWhatsapp); filled += 1 }
       if (parsed.cedula) { setCedula(parsed.cedula); filled += 1 }
       if (parsed.cargo) { setCargo(parsed.cargo); filled += 1 }
       if (parsed.gender) { setGender(parsed.gender); filled += 1 }
+
+      // Sin WhatsApp en el CV: cruzarlo por correo/nombre con Mi Camello.
+      if (!cvWhatsapp && (parsed.email || parsed.name)) {
+        try {
+          const crossed = await lookupWhatsAppByEmailOrName({
+            companyId: company.id,
+            email: parsed.email ?? '',
+            name: parsed.name ?? '',
+          })
+          if (crossed) {
+            setPhone(crossed)
+            filled += 1
+            setWhatsappNote(`WhatsApp autocompletado desde Mi Camello: ${crossed}`)
+          }
+        } catch {
+          /* offline: createMember reintenta el cruce / lo cola para al volver online */
+        }
+      } else if (cvWhatsapp) {
+        setWhatsappNote(`WhatsApp detectado en el CV: ${cvWhatsapp}`)
+      }
+
       setCvNote(
         filled > 0
           ? `CV detectado: se autocompletaron ${filled} dato(s). Revisa y confirma antes de guardar.`
@@ -212,6 +240,30 @@ export function AddMemberModal({
     }
   }
 
+  // Al cruzar un correo (o el nombre) con Mi Camello, autocompletar el WhatsApp
+  // si el campo está vacío o en "0". Un intento por correo/nombre (debounce 500ms).
+  useEffect(() => {
+    if (!open || issued) return
+    if (!isEmptyPhone(phone)) return
+    const identity = `${email.trim().toLowerCase()}|${name.trim().toLowerCase()}`
+    if (!email.trim() && !name.trim()) return
+    if (whatsappLookupKeyRef.current === identity) return
+    const timer = window.setTimeout(() => {
+      whatsappLookupKeyRef.current = identity
+      void lookupWhatsAppByEmailOrName({ companyId: company.id, email, name })
+        .then((found) => {
+          if (found) {
+            setPhone(found)
+            setWhatsappNote(`WhatsApp autocompletado desde Mi Camello: ${found}`)
+          }
+        })
+        .catch(() => undefined)
+    }, 500)
+    return () => window.clearTimeout(timer)
+    // Solo disparar ante cambios de identidad/correo, no por el teléfono ya llenado.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, issued, email, name, company.id])
+
   const submit = async () => {
     if (!name.trim() || !email.trim() || !areaId) {
       toast.error('Datos incompletos', 'Nombre, correo y área son obligatorios.')
@@ -219,10 +271,20 @@ export function AddMemberModal({
     }
     setBusy(true)
     try {
+      // Último cruce antes de guardar: campo vacío/"0" → buscar en Mi Camello.
+      let phoneToSave = normalizeEcuadorPhone(phone)
+      if (!phoneToSave) {
+        try {
+          phoneToSave = await lookupWhatsAppByEmailOrName({ companyId: company.id, email, name })
+        } catch {
+          phoneToSave = ''
+        }
+        if (phoneToSave) setPhone(phoneToSave)
+      }
       const member = await createMember(company, {
         name,
         email,
-        phone,
+        phone: phoneToSave || phone,
         cedula,
         cargo,
         hourlyRate: hourlyRate ? Number(hourlyRate) : undefined,
@@ -395,11 +457,19 @@ export function AddMemberModal({
             )}
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="WhatsApp" hint="opcional" htmlFor="member-phone">
+              <Field
+                label="WhatsApp"
+                hint={whatsappNote || 'opcional · se autocompleta desde el CV o Mi Camello'}
+                htmlFor="member-phone"
+              >
                 <Input
                   id="member-phone"
                   value={phone}
                   onChange={(event) => setPhone(event.target.value)}
+                  onBlur={(event) => {
+                    const normalized = normalizeEcuadorPhone(event.target.value)
+                    if (normalized) setPhone(normalized)
+                  }}
                   placeholder="+593 99 000 0000"
                 />
               </Field>

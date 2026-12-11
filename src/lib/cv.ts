@@ -1,4 +1,5 @@
 import type { MemberGender } from './types'
+import { extractEcuadorPhone, normalizeEcuadorPhone } from './whatsapp'
 
 export interface ParsedCV {
   name?: string
@@ -93,13 +94,33 @@ async function readPdf(file: File): Promise<string> {
   return `${tj} ${arrays} ${joined}`
 }
 
+/**
+ * OCR de imagen si el entorno provee Tesseract global (p. ej. cargado por el
+ * WebView/host). Sin OCR disponible se conserva el nombre del archivo y el
+ * formulario pide revisión manual; nunca bloquea la carga del CV.
+ */
+async function readImageOcr(file: File): Promise<string> {
+  try {
+    const tesseract = (typeof window !== 'undefined' ? (window as any).Tesseract : undefined) as
+      | { recognize?: (source: File, lang: string) => Promise<{ data?: { text?: string }; text?: string }> }
+      | undefined
+    if (tesseract?.recognize) {
+      const result = await tesseract.recognize(file, 'spa+eng').catch(() => tesseract.recognize!(file, 'eng'))
+      const text = result?.data?.text ?? result?.text ?? ''
+      if (text.trim()) return text
+    }
+  } catch {
+    // OCR no disponible: fallback al nombre de archivo.
+  }
+  return file.name.replace(/[-_]+/g, ' ')
+}
+
 async function extractRawText(file: File): Promise<string> {
   const lower = file.name.toLowerCase()
   if (lower.endsWith('.docx') || file.type.includes('wordprocessingml')) return readDocx(file)
   if (lower.endsWith('.pdf') || file.type === 'application/pdf') return readPdf(file)
   if (file.type.startsWith('image/')) {
-    // Las fotos de CV no traen texto digital: se conserva el nombre y se pide revisión manual.
-    return `${file.name.replace(/[-_]+/g, ' ')}`
+    return readImageOcr(file)
   }
   return file.text().catch(() => '')
 }
@@ -130,11 +151,9 @@ export async function parseCVFile(file: File): Promise<ParsedCV> {
   const raw = cleanText(await extractRawText(file))
 
   const email = raw.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/)?.[0]?.toLowerCase()
-  const phoneMatch =
-    raw.match(/(?:\+?593|\(\+593\)|0)\s?9\d{8}\b/) ??
-    raw.match(/09\d{8}\b/) ??
-    raw.match(/\+?\d[\d\s-]{8,14}\d/)
-  const phone = phoneMatch?.[0]?.replace(/\s+/g, ' ').trim()
+  // WhatsApp Ecuador: (?:\+593\s?|593\s?|0)9\d{8} con o sin espacios/guiones,
+  // normalizado siempre a +5939XXXXXXXX.
+  const phone = extractEcuadorPhone(raw) || normalizeEcuadorPhone(raw) || undefined
 
   const cedulaLabelled = labelled(raw, ['cédula', 'cedula', 'documento de identidad', 'DNI', 'CI\\b'])
   const cedula =

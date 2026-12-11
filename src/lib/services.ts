@@ -4,12 +4,27 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   query,
   setDoc,
   updateDoc,
   where,
+  type Query,
 } from 'firebase/firestore'
 import { db, cleanFirestoreData } from './firebase'
+import {
+  enqueueOfflineOperation,
+  isOffline,
+  OASIS_CACHE_KEYS,
+  readCache,
+  registerOfflineOpHandler,
+} from './offline'
+import {
+  extractEcuadorPhone,
+  isEmptyPhone,
+  normalizeEcuadorPhone,
+  phoneFromRecord,
+} from './whatsapp'
 import {
   demoAll,
   demoById,
@@ -21,7 +36,7 @@ import {
 import { resolvePlan } from './plans'
 import { buildTerminationMessage } from './messages'
 import { defaultTemplateDocs } from './templates'
-import { clamp, isTerminatedStatus, nameLowercaseOf, normalizeEmail, searchTokensOf, todayKey, uid } from './utils'
+import { clamp, foldText, initials, isTerminatedStatus, nameLowercaseOf, normalizeEmail, searchTokensOf, todayKey, uid } from './utils'
 import type {
   Area,
   AttendanceRecord,
@@ -42,6 +57,246 @@ import type {
 } from './types'
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+/**
+ * Escritura que nunca bloquea la UI sin conexión: encola en `offlineSyncQueue`,
+ * refleja el cambio al instante vía la caché persistente de Firestore y reenvía
+ * al volver `online` (el reenvío es idempotente). En línea espera el commit.
+ */
+async function persistSetDoc(
+  path: string[],
+  data: Record<string, unknown>,
+  label: string,
+  merge = false,
+): Promise<void> {
+  const cleaned = cleanFirestoreData(data) as Record<string, unknown>
+  const offline = isOffline()
+  if (offline) {
+    enqueueOfflineOperation({ kind: merge ? 'merge' : 'set', label, path, mode: merge ? 'merge' : 'set', data: cleaned })
+  }
+  try {
+    const ref = doc(db, ...(path as unknown as [string, string, ...string[]]))
+    const promise = merge ? setDoc(ref, cleaned, { merge: true }) : setDoc(ref, cleaned)
+    if (offline) {
+      // No await: la promesa de red puede quedar pendiente hasta reconectar,
+      // pero la caché local ya refleja el cambio en pantalla.
+      void promise.catch(() => undefined)
+      return
+    }
+    await promise
+  } catch (error) {
+    if (offline) return
+    throw error
+  }
+}
+
+/* ---------- Cruce automático de WhatsApp desde Mi Camello ---------- */
+
+export interface WhatsAppLookupInput {
+  companyId?: string | null
+  email?: string | null
+  name?: string | null
+  workerUid?: string | null
+}
+
+function namesMatchForPhone(a: string | null | undefined, b: string | null | undefined): boolean {
+  const fa = foldText(a ?? '')
+  const fb = foldText(b ?? '')
+  if (!fa || !fb) return false
+  if (fa === fb) return true
+  if (initials(fa) !== initials(fb)) return false
+  const tokensA = new Set(fa.split(/[^a-z0-9]+/).filter((token) => token.length >= 2))
+  const tokensB = new Set(fb.split(/[^a-z0-9]+/).filter((token) => token.length >= 2))
+  return [...tokensA].some((token) => tokensB.has(token))
+}
+
+const EMAIL_FIELD_NAMES = ['email', 'workerEmail', 'worker_email', 'correo'] as const
+const NAME_FIELD_NAMES = ['displayName', 'name', 'workerName', 'fullName', 'nombre'] as const
+
+function recordEmailMatches(record: Record<string, unknown>, email: string): boolean {
+  if (!email) return false
+  return EMAIL_FIELD_NAMES.some((field) => {
+    const value = record[field]
+    return typeof value === 'string' && normalizeEmail(value) === email
+  })
+}
+
+function recordNameMatches(record: Record<string, unknown>, name: string): boolean {
+  if (!name.trim()) return false
+  return NAME_FIELD_NAMES.some((field) => {
+    const value = record[field]
+    return typeof value === 'string' && namesMatchForPhone(value, name)
+  })
+}
+
+async function safeQueryData(q: Query): Promise<Array<Record<string, unknown>>> {
+  try {
+    const snapshot = await getDocs(q)
+    return snapshot.docs.map((item) => item.data() as Record<string, unknown>)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Busca el WhatsApp de una persona en Mi Camello: primero por correo (o UID) en
+ * `users`, `profiles` y `code_requests` (raíz + subcolección de la empresa) y,
+ * si el campo está vacío/`"0"`, por coincidencia de nombre completo o iniciales
+ * (exigiendo además un token del nombre compartido para evitar falsos positivos).
+ * Devuelve normalizado `+5939XXXXXXXX` o `''` si no encuentra ninguno válido.
+ */
+export async function lookupWhatsAppByEmailOrName(input: WhatsAppLookupInput): Promise<string> {
+  const email = normalizeEmail(input.email ?? '')
+  const name = input.name?.trim() ?? ''
+  const workerUid = input.workerUid?.trim() ?? ''
+
+  if (isDemoSession()) {
+    const pools: Array<Record<string, unknown>> = [
+      ...(demoAll<CodeRequest>('users' as 'code_requests') as unknown as Array<Record<string, unknown>>),
+      ...(demoAll<CodeRequest>('code_requests') as unknown as Array<Record<string, unknown>>),
+    ]
+    const byIdentity = pools.find(
+      (record) =>
+        (email && recordEmailMatches(record, email)) ||
+        (workerUid && String(record.uid ?? record.workerUid ?? record.id ?? '') === workerUid) ||
+        (name && recordNameMatches(record, name)),
+    )
+    return byIdentity ? phoneFromRecord(byIdentity) : ''
+  }
+
+  const byEmail: Array<Record<string, unknown>> = []
+  if (workerUid) {
+    try {
+      const snapshot = await getDoc(doc(db, 'users', workerUid))
+      if (snapshot.exists()) byEmail.push(snapshot.data() as Record<string, unknown>)
+    } catch {
+      /* sin caché local de ese usuario: seguir con las consultas por correo */
+    }
+  }
+  if (email) {
+    byEmail.push(...(await safeQueryData(query(collection(db, 'users'), where('email', '==', email), limit(5)))))
+    byEmail.push(...(await safeQueryData(query(collection(db, 'profiles'), where('email', '==', email), limit(5)))))
+    byEmail.push(
+      ...(await safeQueryData(query(collection(db, 'code_requests'), where('workerEmail', '==', email), limit(5)))),
+    )
+    byEmail.push(
+      ...(await safeQueryData(query(collection(db, 'code_requests'), where('email', '==', email), limit(5)))),
+    )
+    if (input.companyId) {
+      byEmail.push(
+        ...(await safeQueryData(
+          query(collection(db, 'companies', input.companyId, 'code_requests'), where('workerEmail', '==', email), limit(5)),
+        )),
+      )
+      byEmail.push(
+        ...(await safeQueryData(
+          query(collection(db, 'companies', input.companyId, 'code_requests'), where('email', '==', email), limit(5)),
+        )),
+      )
+    }
+  }
+  if (workerUid) {
+    byEmail.push(
+      ...(await safeQueryData(query(collection(db, 'code_requests'), where('workerUid', '==', workerUid), limit(5)))),
+    )
+  }
+  for (const record of byEmail) {
+    const phone = phoneFromRecord(record)
+    if (phone) return phone
+  }
+
+  // Respaldo por nombre completo / iniciales en users, profiles y code_requests.
+  if (name) {
+    const pools: Array<Array<Record<string, unknown>>> = [
+      await safeQueryData(query(collection(db, 'users'), limit(200))),
+      await safeQueryData(query(collection(db, 'profiles'), limit(200))),
+      await safeQueryData(query(collection(db, 'code_requests'), limit(200))),
+    ]
+    if (input.companyId) {
+      pools.push(
+        await safeQueryData(query(collection(db, 'companies', input.companyId, 'code_requests'), limit(200))),
+      )
+    }
+    for (const pool of pools) {
+      const match = pool.find((record) => recordNameMatches(record, name))
+      const phone = match ? phoneFromRecord(match) : ''
+      if (phone) return phone
+    }
+  }
+  return ''
+}
+
+/**
+ * Autocompleta el WhatsApp de un miembro ya creado y lo refleja en
+ * `companies/{companyId}/members` y en el espejo `company_members` de Mi Camello.
+ */
+export async function enrichMemberWhatsApp(
+  companyId: string,
+  memberId: string,
+  identity: { email?: string | null; name?: string | null; workerUid?: string | null },
+  phoneHint?: string | null,
+): Promise<string> {
+  let phone = normalizeEcuadorPhone(phoneHint ?? '')
+  if (!phone) {
+    try {
+      phone = await lookupWhatsAppByEmailOrName({
+        companyId,
+        email: identity.email ?? '',
+        name: identity.name ?? '',
+        workerUid: identity.workerUid ?? null,
+      })
+    } catch {
+      phone = ''
+    }
+  }
+  if (!phone) return ''
+  const timestamp = nowValue()
+  const patch: Record<string, unknown> = { phone, whatsapp: phone, updatedAt: timestamp }
+  if (isDemoSession()) {
+    demoPatch('members', memberId, patch as Partial<Member>)
+    return phone
+  }
+  await persistSetDoc(
+    ['companies', companyId, 'members', memberId],
+    patch,
+    'WhatsApp del trabajador actualizado sin conexión',
+    true,
+  )
+  const workerUid = identity.workerUid?.trim() || memberId
+  const linkId = `${companyId}_${workerUid}`
+  await persistSetDoc(
+    ['company_members', linkId],
+    {
+      id: linkId,
+      companyId,
+      memberId,
+      workerUid,
+      email: normalizeEmail(identity.email ?? ''),
+      name: identity.name ?? '',
+      phone,
+      whatsapp: phone,
+      workerPhone: phone,
+      updatedAt: timestamp,
+    },
+    'WhatsApp en company_members actualizado sin conexión',
+    true,
+  )
+  return phone
+}
+
+// Al volver la conexión, la cola reintenta los cruces de WhatsApp que no pudieron resolverse offline.
+registerOfflineOpHandler('whatsapp_lookup', async (op) => {
+  const payload = op.payload ?? {}
+  await enrichMemberWhatsApp(
+    String(payload.companyId ?? ''),
+    String(payload.memberId ?? ''),
+    {
+      email: typeof payload.email === 'string' ? payload.email : null,
+      name: typeof payload.name === 'string' ? payload.name : null,
+      workerUid: typeof payload.workerUid === 'string' ? payload.workerUid : null,
+    },
+  )
+})
 
 export function generateOasisCode(): string {
   const length = 8
@@ -197,7 +452,8 @@ async function upsertCompanyMemberLink(
   const workerUid = member.workerUid ?? member.id
   if (!workerUid) return
   const linkId = `${company.id}_${workerUid}`
-  const payload = cleanFirestoreData({
+  const whatsapp = normalizeEcuadorPhone(member.whatsapp ?? member.phone ?? '')
+  const payload = {
     id: linkId,
     companyId: company.id,
     companyName: company.name,
@@ -206,6 +462,9 @@ async function upsertCompanyMemberLink(
     workerUid,
     email: normalizeEmail(member.email),
     name: member.name,
+    phone: whatsapp || member.phone || null,
+    whatsapp: whatsapp || null,
+    workerPhone: whatsapp || member.phone || null,
     areaId: member.areaId,
     role: 'worker',
     status: 'active',
@@ -213,8 +472,8 @@ async function upsertCompanyMemberLink(
     accessCode: code,
     createdAt: timestamp,
     updatedAt: timestamp,
-  })
-  await setDoc(doc(db, 'company_members', linkId), payload, { merge: true })
+  }
+  await persistSetDoc(['company_members', linkId], payload, 'Membresía Mi Camello actualizada sin conexión', true)
 }
 
 /**
@@ -229,9 +488,16 @@ export async function linkMemberWithCodeRequests(
 ): Promise<{ member: Member; code: string; linked: number }> {
   const timestamp = nowValue()
   const companyNameLower = nameLowercaseOf(company.name)
-  const matches =
-    requests ??
-    (await findCompanyPendingRequestsByEmail(company.id, companyNameLower, member.email))
+  let matches: CodeRequest[]
+  try {
+    matches =
+      requests ??
+      (await findCompanyPendingRequestsByEmail(company.id, companyNameLower, member.email))
+  } catch {
+    // Sin conexión y sin caché de solicitudes: emitir el código localmente y
+    // la sincronización/cola lo cruzará al volver la red.
+    matches = requests ?? []
+  }
 
   const code =
     matches.find((request) => request.code)?.code ??
@@ -259,26 +525,39 @@ export async function linkMemberWithCodeRequests(
     return { member: linkedMember, code, linked: matches.length }
   }
 
-  await updateDoc(
-    doc(db, 'companies', company.id, 'members', member.id),
-    cleanFirestoreData({
+  const linkedWhatsapp = normalizeEcuadorPhone(linkedMember.whatsapp ?? linkedMember.phone ?? '')
+  if (linkedWhatsapp) {
+    linkedMember.phone = linkedWhatsapp
+    linkedMember.whatsapp = linkedWhatsapp
+  }
+  await persistSetDoc(
+    ['companies', company.id, 'members', member.id],
+    {
       workerUid: linkedMember.workerUid ?? null,
       email: linkedMember.email,
+      ...(linkedWhatsapp ? { phone: linkedWhatsapp, whatsapp: linkedWhatsapp, workerPhone: linkedWhatsapp } : {}),
       code,
       accessCode: code,
       codeStatus: 'ready',
       codeGeneratedAt: linkedMember.codeGeneratedAt ?? timestamp,
       updatedAt: timestamp,
-    }),
+    },
+    'Código emitido sin conexión',
+    true,
   )
 
   await Promise.all(
-    matches.map((request) =>
-      updateDoc(
-        codeRequestRef(company.id, request),
-        cleanFirestoreData(requestPatchFromRequest(code, company, linkedMember, timestamp)),
-      ),
-    ),
+    matches.map((request) => {
+      const path = request._requestPath === 'subcollection'
+        ? ['companies', company.id, 'code_requests', request.id]
+        : ['code_requests', request.id]
+      return persistSetDoc(
+        path,
+        requestPatchFromRequest(code, company, linkedMember, timestamp) as Record<string, unknown>,
+        'Solicitud de código vinculada sin conexión',
+        true,
+      )
+    }),
   )
 
   await upsertCompanyMemberLink(company, linkedMember, code, timestamp)
@@ -326,20 +605,27 @@ export async function autoDeliverPreRegisteredCodes(
       if (isDemoSession()) {
         demoPatch('code_requests', request.id, requestPatchFromRequest(code, company, linkedMember, timestamp))
       } else {
-        await updateDoc(
-          codeRequestRef(company.id, request),
-          cleanFirestoreData(requestPatchFromRequest(code, company, linkedMember, timestamp)),
+        const requestPath = request._requestPath === 'subcollection'
+          ? ['companies', company.id, 'code_requests', request.id]
+          : ['code_requests', request.id]
+        await persistSetDoc(
+          requestPath,
+          requestPatchFromRequest(code, company, linkedMember, timestamp) as Record<string, unknown>,
+          'Solicitud de código vinculada sin conexión',
+          true,
         )
         await upsertCompanyMemberLink(company, linkedMember, code, timestamp)
         if (!member.workerUid && request.workerUid) {
-          await updateDoc(
-            doc(db, 'companies', company.id, 'members', member.id),
-            cleanFirestoreData({
+          await persistSetDoc(
+            ['companies', company.id, 'members', member.id],
+            {
               workerUid: request.workerUid,
               accessCode: code,
               code,
               updatedAt: timestamp,
-            }),
+            },
+            'Código emitido sin conexión',
+            true,
           )
         }
       }
@@ -610,9 +896,10 @@ export async function saveCompanySettings(
     demoInsert('settings', existing ? { ...payload, id: existing.id } : payload)
     return
   }
-  await setDoc(
-    doc(db, 'companies', companyId, 'settings', 'main'),
-    cleanFirestoreData(payload),
+  await persistSetDoc(
+    ['companies', companyId, 'settings', 'main'],
+    payload as unknown as Record<string, unknown>,
+    'Geocerca actualizada sin conexión',
   )
 }
 
@@ -629,9 +916,11 @@ export async function updateCompany(
     demoPatch('companies', companyId, payload)
     return
   }
-  await updateDoc(
-    doc(db, 'companies', companyId),
-    cleanFirestoreData({ ...payload, updatedAt: nowValue() }),
+  await persistSetDoc(
+    ['companies', companyId],
+    { ...payload, updatedAt: nowValue() } as Record<string, unknown>,
+    'Empresa/geocerca actualizada sin conexión',
+    true,
   )
 }
 
@@ -692,9 +981,10 @@ export async function createArea(
     demoInsert('areas', area)
     return area
   }
-  await setDoc(
-    doc(db, 'companies', companyId, 'areas', area.id),
-    cleanFirestoreData(area),
+  await persistSetDoc(
+    ['companies', companyId, 'areas', area.id],
+    area as unknown as Record<string, unknown>,
+    'Área creada sin conexión',
   )
   return area
 }
@@ -734,7 +1024,13 @@ async function listMembers(companyId: string): Promise<Member[]> {
 }
 
 export async function countMembers(companyId: string): Promise<number> {
-  return (await listMembers(companyId)).length
+  try {
+    return (await listMembers(companyId)).length
+  } catch {
+    // Sin conexión y sin caché Firestore de miembros: contar desde el espejo local.
+    const cached = readCache<Member[]>(OASIS_CACHE_KEYS.members, [])
+    return (Array.isArray(cached) ? cached : []).filter((member) => member.companyId === companyId).length
+  }
 }
 
 export async function createMember(
@@ -748,6 +1044,22 @@ export async function createMember(
     )
   }
 
+  // WhatsApp: normalizar el móvil EC del CV/formulario; si viene vacío o en "0",
+  // cruzarlo por correo/nombre con users, profiles y code_requests de Mi Camello.
+  let resolvedWhatsapp = normalizeEcuadorPhone(input.phone ?? '')
+  if (!resolvedWhatsapp) {
+    try {
+      resolvedWhatsapp = await lookupWhatsAppByEmailOrName({
+        companyId: company.id,
+        email: input.email,
+        name: input.name,
+        workerUid: input.workerUid ?? null,
+      })
+    } catch {
+      resolvedWhatsapp = ''
+    }
+  }
+
   const timestamp = nowValue()
   const member: Member = {
     id: uid('member'),
@@ -755,7 +1067,8 @@ export async function createMember(
     areaId: input.areaId,
     name: input.name.trim(),
     email: normalizeEmail(input.email),
-    phone: input.phone?.trim(),
+    phone: resolvedWhatsapp || (isEmptyPhone(input.phone) ? undefined : input.phone?.trim()),
+    whatsapp: resolvedWhatsapp || undefined,
     cedula: input.cedula?.trim() || undefined,
     cargo: input.cargo?.trim() || undefined,
     hourlyRate: input.hourlyRate && input.hourlyRate > 0 ? input.hourlyRate : undefined,
@@ -777,16 +1090,36 @@ export async function createMember(
   if (isDemoSession()) {
     demoInsert('members', member)
   } else {
-    await setDoc(
-      doc(db, 'companies', company.id, 'members', member.id),
-      cleanFirestoreData(member),
+    await persistSetDoc(
+      ['companies', company.id, 'members', member.id],
+      member as unknown as Record<string, unknown>,
+      'Trabajador agregado sin conexión',
     )
   }
 
+  if (!resolvedWhatsapp && isOffline() && !isDemoSession()) {
+    // Sin red no se pudo cruzar el WhatsApp: reintentarlo al volver `online`.
+    enqueueOfflineOperation({
+      kind: 'whatsapp_lookup',
+      label: 'Completar WhatsApp desde Mi Camello',
+      payload: {
+        companyId: company.id,
+        memberId: member.id,
+        email: member.email,
+        name: member.name,
+        workerUid: member.workerUid ?? null,
+      },
+    })
+  }
+
   if (company.status === 'active') {
-    await issueCodeForMember(company, member)
-    const updated = await getMember(company.id, member.id)
-    return updated ?? member
+    try {
+      return await issueCodeForMember(company, member)
+    } catch (error) {
+      if (!isOffline()) throw error
+      const code = member.accessCode ?? member.code ?? generateAccessCode()
+      return { ...member, code, accessCode: code, codeStatus: 'ready' as const, codeGeneratedAt: timestamp }
+    }
   }
 
   return member
@@ -812,11 +1145,16 @@ export async function issueCodeForMember(
   const timestamp = nowValue()
   const code = member.accessCode ?? member.code ?? generateAccessCode()
   const companyNameLower = nameLowercaseOf(company.name)
-  const requests = await findCompanyPendingRequestsByEmail(
-    company.id,
-    companyNameLower,
-    member.email,
-  )
+  let requests: CodeRequest[] = []
+  try {
+    requests = await findCompanyPendingRequestsByEmail(
+      company.id,
+      companyNameLower,
+      member.email,
+    )
+  } catch {
+    requests = []
+  }
   const requestedUid = requests.find((request) => request.workerUid)?.workerUid ?? null
 
   const patch: Partial<Member> = {
@@ -832,23 +1170,26 @@ export async function issueCodeForMember(
   if (isDemoSession()) {
     demoPatch('members', member.id, patch)
   } else {
-    await updateDoc(
-      doc(db, 'companies', company.id, 'members', member.id),
-      cleanFirestoreData(patch),
+    await persistSetDoc(
+      ['companies', company.id, 'members', member.id],
+      patch as Record<string, unknown>,
+      'Código emitido sin conexión',
+      true,
     )
   }
 
   if (requests.length > 0) {
-    const requestPatch = cleanFirestoreData(
-      requestPatchFromRequest(code, company, linkedMember, timestamp),
-    )
+    const requestPatch = requestPatchFromRequest(code, company, linkedMember, timestamp)
     if (isDemoSession()) {
       requests.forEach((request) => demoPatch('code_requests', request.id, requestPatch))
     } else {
       await Promise.all(
-        requests.map((request) =>
-          updateDoc(codeRequestRef(company.id, request), requestPatch),
-        ),
+        requests.map((request) => {
+          const path = request._requestPath === 'subcollection'
+            ? ['companies', company.id, 'code_requests', request.id]
+            : ['code_requests', request.id]
+          return persistSetDoc(path, requestPatch as Record<string, unknown>, 'Solicitud de código vinculada sin conexión', true)
+        }),
       )
     }
   } else {
@@ -857,7 +1198,7 @@ export async function issueCodeForMember(
       id: requestId,
       workerEmail: normalizeEmail(member.email),
       workerName: member.name,
-      workerPhone: member.phone ?? null,
+      workerPhone: normalizeEcuadorPhone(member.whatsapp ?? member.phone ?? '') || member.phone || null,
       workerUid: linkedMember.workerUid ?? null,
       status: 'ready',
       companyId: company.id,
@@ -874,9 +1215,10 @@ export async function issueCodeForMember(
     if (isDemoSession()) {
       demoInsert('code_requests', request)
     } else {
-      await setDoc(
-        doc(db, 'code_requests', requestId),
-        cleanFirestoreData(request),
+      await persistSetDoc(
+        ['code_requests', requestId],
+        request as unknown as Record<string, unknown>,
+        'Código emitido sin conexión',
       )
     }
   }
@@ -922,14 +1264,49 @@ export async function updateMember(
   memberId: string,
   patch: Partial<Member>,
 ): Promise<void> {
-  const payload = { ...patch, updatedAt: nowValue() }
+  const payload: Partial<Member> = { ...patch, updatedAt: nowValue() }
+  // Si el WhatsApp queda vacío/en "0", cruzarlo por correo/nombre con Mi Camello.
+  if (('phone' in patch && isEmptyPhone(patch.phone)) || ('whatsapp' in patch && isEmptyPhone(patch.whatsapp))) {
+    let identity: { email?: string | null; name?: string | null; workerUid?: string | null } = {
+      email: patch.email ?? null,
+      name: patch.name ?? null,
+      workerUid: patch.workerUid ?? null,
+    }
+    if (!identity.email && !identity.name) {
+      try {
+        const current = await getMember(companyId, memberId)
+        if (current) identity = { email: current.email, name: current.name, workerUid: current.workerUid }
+      } catch {
+        /* offline: se encola el cruce más abajo si aplica */
+      }
+    }
+    const found = normalizeEcuadorPhone(patch.whatsapp ?? '') || (await lookupWhatsAppByEmailOrName({ companyId, ...identity }).catch(() => ''))
+    if (found) {
+      payload.phone = found
+      payload.whatsapp = found
+    } else if (isOffline() && !isDemoSession()) {
+      enqueueOfflineOperation({
+        kind: 'whatsapp_lookup',
+        label: 'Completar WhatsApp desde Mi Camello',
+        payload: { companyId, memberId, email: identity.email ?? null, name: identity.name ?? null, workerUid: identity.workerUid ?? null },
+      })
+    }
+  } else if (patch.whatsapp || patch.phone) {
+    const normalized = normalizeEcuadorPhone(patch.whatsapp ?? patch.phone ?? '')
+    if (normalized) {
+      payload.phone = normalized
+      payload.whatsapp = normalized
+    }
+  }
   if (isDemoSession()) {
     demoPatch('members', memberId, payload)
     return
   }
-  await updateDoc(
-    doc(db, 'companies', companyId, 'members', memberId),
-    cleanFirestoreData(payload),
+  await persistSetDoc(
+    ['companies', companyId, 'members', memberId],
+    payload as Record<string, unknown>,
+    'Trabajador actualizado sin conexión',
+    true,
   )
 }
 
@@ -971,9 +1348,10 @@ export async function createDeduction(input: CreateDeductionInput): Promise<Dedu
     demoInsert('deductions', deduction)
     return deduction
   }
-  await setDoc(
-    doc(db, 'companies', input.companyId, 'deductions', deduction.id),
-    cleanFirestoreData(deduction),
+  await persistSetDoc(
+    ['companies', input.companyId, 'deductions', deduction.id],
+    deduction as unknown as Record<string, unknown>,
+    'Descuento creado sin conexión',
   )
   return deduction
 }
@@ -1055,9 +1433,10 @@ export async function saveAttendance(input: SaveAttendanceInput): Promise<Attend
     demoInsert('attendance', record)
     return record
   }
-  await setDoc(
-    doc(db, 'companies', input.companyId, 'attendance', record.id),
-    cleanFirestoreData(record),
+  await persistSetDoc(
+    ['companies', input.companyId, 'attendance', record.id],
+    record as unknown as Record<string, unknown>,
+    'Asistencia registrada sin conexión',
   )
   return record
 }
@@ -1142,9 +1521,10 @@ export async function recordCertificate(input: RecordCertificateInput): Promise<
     demoInsert('certificates', certificate)
     return certificate
   }
-  await setDoc(
-    doc(db, 'companies', input.companyId, 'certificates', certificate.id),
-    cleanFirestoreData(certificate),
+  await persistSetDoc(
+    ['companies', input.companyId, 'certificates', certificate.id],
+    certificate as unknown as Record<string, unknown>,
+    'Certificado registrado sin conexión',
   )
   return certificate
 }

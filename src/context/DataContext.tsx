@@ -13,10 +13,14 @@ import {
   watchCompanies,
   watchCompanyCodeRequests,
   watchCompanySub,
+  watchLiveMovements,
   watchPendingCodeRequests,
+  watchUnifiedMembers,
   type Unsubscribe,
 } from '../lib/dataSource'
 import { autoDeliverPreRegisteredCodes } from '../lib/services'
+import { OASIS_CACHE_KEYS, readCache, writeCache } from '../lib/offline'
+import { isDemoSession } from '../lib/demoStore'
 import {
   sortByCreatedDesc,
   sortByName,
@@ -48,20 +52,56 @@ const EMPTY_BUNDLE: CompanyBundle = {
   members: [],
   settings: null,
   attendance: [],
+  movements: [],
   deductions: [],
   templates: [],
   payments: [],
   codeRequests: [],
 }
 
+/** Espejo localStorage para abrir sin internet: siembra bundles desde la última sincronización. */
+function seedBundlesFromCache(): Record<string, CompanyBundle> {
+  if (isDemoSession()) return {}
+  const areas = readCache<Area[]>(OASIS_CACHE_KEYS.areas, [])
+  const members = readCache<Member[]>(OASIS_CACHE_KEYS.members, [])
+  const attendance = readCache<AttendanceRecord[]>(OASIS_CACHE_KEYS.attendance, [])
+  const bundles: Record<string, CompanyBundle> = {}
+  const ensure = (companyId: string) => {
+    if (!companyId) return null
+    if (!bundles[companyId]) bundles[companyId] = { ...EMPTY_BUNDLE, areas: [], members: [], attendance: [], movements: [] }
+    return bundles[companyId]
+  }
+  ;(Array.isArray(areas) ? areas : []).forEach((area) => ensure(area.companyId)?.areas.push(area))
+  ;(Array.isArray(members) ? members : []).forEach((member) => ensure(member.companyId)?.members.push(member))
+  ;(Array.isArray(attendance) ? attendance : []).forEach((record) =>
+    ensure(record.companyId)?.attendance.push(record),
+  )
+  return bundles
+}
+
+function seedCompaniesFromCache(): Company[] {
+  if (isDemoSession()) return []
+  const cached = readCache<Company[]>(OASIS_CACHE_KEYS.companies, [])
+  return Array.isArray(cached) ? cached : []
+}
+
 const DataContext = createContext<DataContextValue | null>(null)
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
-  const [companies, setCompanies] = useState<Company[]>([])
-  const [bundles, setBundles] = useState<Record<string, CompanyBundle>>({})
+  const [companies, setCompanies] = useState<Company[]>(() => seedCompaniesFromCache())
+  const [bundles, setBundles] = useState<Record<string, CompanyBundle>>(() => seedBundlesFromCache())
   const [pendingRequests, setPendingRequests] = useState<CodeRequest[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState<boolean>(() => seedCompaniesFromCache().length === 0 && !isDemoSession())
+
+  // Espejo en localStorage (oasis_cache_*): al abrir sin internet, companies/areas/
+  // members/attendance se cargan al instante desde aquí y Firestore los refresca al volver.
+  useEffect(() => {
+    if (!user || isDemoSession()) return
+    writeCache(OASIS_CACHE_KEYS.areas, Object.values(bundles).flatMap((bundle) => bundle.areas))
+    writeCache(OASIS_CACHE_KEYS.members, Object.values(bundles).flatMap((bundle) => bundle.members))
+    writeCache(OASIS_CACHE_KEYS.attendance, Object.values(bundles).flatMap((bundle) => bundle.attendance))
+  }, [bundles, user])
 
   useEffect(() => {
     if (!user) {
@@ -72,8 +112,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return
     }
 
-    setLoading(true)
     const unsubscribe = watchCompanies(user.uid, (items) => {
+      if (!isDemoSession()) writeCache(OASIS_CACHE_KEYS.companies, items)
       setCompanies(items)
       setBundles((current) => {
         const next: Record<string, CompanyBundle> = {}
@@ -120,11 +160,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         watchCompanySub<Area>(id, 'areas', (items) =>
           patchBundle(id, { areas: sortByName(items) }),
         ),
-        watchCompanySub<Member>(id, 'members', (items) =>
-          patchBundle(id, {
-            members: [...items].sort((a, b) => a.name.localeCompare(b.name, 'es')),
-          }),
-        ),
+        // Unificado: companies/{id}/members + company_members (Mi Camello).
+        watchUnifiedMembers(id, (items) => patchBundle(id, { members: items })),
         watchCompanySub<CompanySettings>(id, 'settings', (items) =>
           patchBundle(id, { settings: items[0] ?? null }),
         ),
@@ -133,6 +170,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
             attendance: [...items].sort((a, b) => (a.date < b.date ? 1 : -1)),
           }),
         ),
+        // Movimientos en vivo de hoy: attendance_logs + companies/{id}/attendance.
+        watchLiveMovements(id, (items) => patchBundle(id, { movements: items })),
         watchCompanySub<Deduction>(id, 'deductions', (items) =>
           patchBundle(id, { deductions: sortByCreatedDesc(items) }),
         ),

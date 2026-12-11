@@ -14,6 +14,7 @@ import { useTheme } from '../../context/ThemeContext'
 import { useLanguage } from '../../context/LanguageContext'
 import { useData } from '../../context/DataContext'
 import { BrandMark } from '../BrandMark'
+import { PendingSyncBadge } from '../offline/PendingSyncBadge'
 import { Button } from '../ui/Button'
 import { cn, initials } from '../../lib/utils'
 import { formatSafeDate } from '../../lib/dateUtils'
@@ -78,6 +79,7 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
         </div>
 
         <div className="ml-auto flex items-center gap-2">
+          <PendingSyncBadge className="hidden sm:inline-flex" />
           <div className="hidden items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-[11px] font-medium text-muted sm:flex">
             <Wifi className="h-3.5 w-3.5 text-accent-green" />
             <span>En vivo</span>

@@ -23,7 +23,9 @@ import { Modal } from '../components/ui/Modal'
 import { Badge } from '../components/ui/Badge'
 import { EmptyState } from '../components/ui/EmptyState'
 import { WhatsAppAutomationPanel } from '../components/whatsapp/WhatsAppAutomationPanel'
+import { PendingSyncBadge } from '../components/offline/PendingSyncBadge'
 import { deleteAttendance, saveAttendance } from '../lib/services'
+import { movementCategory } from '../lib/dataSource'
 import { isPointInsideGeofence } from '../lib/geofence'
 import {
   ALPHABET_LETTERS,
@@ -36,7 +38,7 @@ import {
   matchesAlphabet,
   todayKey,
 } from '../lib/utils'
-import type { AttendanceKind, AttendanceRecord, AttendanceSource } from '../lib/types'
+import type { AttendanceKind, AttendanceRecord, AttendanceSource, LiveMovement } from '../lib/types'
 
 function minutesBetween(checkIn: string, checkOut: string): number {
   if (!checkIn || !checkOut) return 0
@@ -44,6 +46,19 @@ function minutesBetween(checkIn: string, checkOut: string): number {
   const [outH, outM] = checkOut.split(':').map(Number)
   if ([inH, inM, outH, outM].some((value) => Number.isNaN(value))) return 0
   return Math.max(0, outH * 60 + outM - (inH * 60 + inM))
+}
+
+function movementLabel(movement: LiveMovement): string {
+  switch (movementCategory(movement.type)) {
+    case 'entry': return 'Entrada'
+    case 'exit': return 'Salida'
+    case 'pause': return 'Pausa'
+    case 'inside': return 'Dentro de geocerca'
+    case 'outside': return 'Fuera de geocerca'
+    case 'absence': return 'Inasistencia'
+    case 'workday': return 'Jornada'
+    default: return movement.type || 'Movimiento'
+  }
 }
 
 function sourceLabel(source: AttendanceSource): string {
@@ -74,6 +89,7 @@ export function AttendancePage() {
       : 'all',
   )
   const [letter, setLetter] = useState<string>('all')
+  const [areaFilter, setAreaFilter] = useState<string>(searchParams.get('area') ?? 'all')
   const [metricFilter, setMetricFilter] = useState<MetricFilter>(
     (searchParams.get('metric') as MetricFilter | null) ?? 'all',
   )
@@ -106,10 +122,64 @@ export function AttendancePage() {
     [bundle.members],
   )
 
-  const today = todayKey()
-  const todayRecords = bundle.attendance.filter((record) => record.date === today)
+  const today = todayKey() // Ecuador (America/Guayaquil)
+
+  const memberById = useMemo(
+    () => new Map(bundle.members.map((member) => [member.id, member])),
+    [bundle.members],
+  )
+  const memberByRef = useMemo(() => {
+    const map = new Map<string, (typeof bundle.members)[number]>()
+    bundle.members.forEach((member) => {
+      map.set(member.id, member)
+      if (member.workerUid) map.set(member.workerUid, member)
+      if (member.email) map.set(member.email.toLowerCase(), member)
+    })
+    return map
+  }, [bundle.members])
+
+  const recordAreaId = (record: AttendanceRecord): string | null =>
+    record.areaId ?? memberById.get(record.memberId)?.areaId ?? null
+
+  // Chips de áreas: desde companies/{companyId}/areas (+ huérfanas de miembros si faltara el doc).
+  const areaOptions = useMemo(() => {
+    const options = bundle.areas.map((area) => ({ id: area.id, name: area.name }))
+    const seen = new Set(options.map((option) => option.id))
+    bundle.members.forEach((member) => {
+      if (member.areaId && !seen.has(member.areaId)) {
+        seen.add(member.areaId)
+        options.push({ id: member.areaId, name: 'Área' })
+      }
+    })
+    return options
+  }, [bundle.areas, bundle.members])
+
+  const applyArea = (next: string) => {
+    setAreaFilter(next)
+    const params = new URLSearchParams(searchParams)
+    if (next === 'all') params.delete('area')
+    else params.set('area', next)
+    setSearchParams(params, { replace: true })
+  }
+
+  const inSelectedArea = (areaId: string | null | undefined): boolean =>
+    areaFilter === 'all' || (areaId ?? null) === areaFilter
+
+  const filteredMembers = useMemo(
+    () => members.filter((member) => inSelectedArea(member.areaId)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [members, areaFilter],
+  )
+
+  const recordsInArea = useMemo(
+    () => bundle.attendance.filter((record) => inSelectedArea(recordAreaId(record))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bundle.attendance, bundle.members, areaFilter],
+  )
+
+  const todayRecords = recordsInArea.filter((record) => record.date === today)
   const todayEffective = todayRecords.reduce((total, record) => total + record.effectiveMinutes, 0)
-  const absences = bundle.attendance.filter((record) => record.kind === 'absence').length
+  const absences = recordsInArea.filter((record) => record.kind === 'absence').length
   const totalNonWorked = todayRecords.reduce((total, record) => total + record.nonWorkedMinutes, 0)
 
   const perimeterRadiusM = bundle.settings?.perimeterRadiusM ?? 80
@@ -117,23 +187,74 @@ export function AttendancePage() {
     let inside = 0
     let outside = 0
     let noSignal = 0
-    for (const member of members) {
-      if (!member.lastLocation) {
+    for (const member of filteredMembers) {
+      const loc = member.lastLocation
+      if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) {
         noSignal += 1
         continue
       }
-      if (
-        isPointInsideGeofence(member.lastLocation.lat, member.lastLocation.lng, company, {
-          radiusM: bundle.settings?.perimeterRadiusM,
-        })
-      ) {
-        inside += 1
-      } else {
-        outside += 1
-      }
+      // Mi Camello puede traer insideGeofence ya calculado; si no, se calcula aquí.
+      const isInside =
+        typeof loc.insideGeofence === 'boolean'
+          ? loc.insideGeofence
+          : isPointInsideGeofence(loc.lat, loc.lng, company, {
+              radiusM: bundle.settings?.perimeterRadiusM,
+            })
+      if (isInside) inside += 1
+      else outside += 1
     }
     return { inside, outside, noSignal }
-  }, [members, company, bundle.settings?.perimeterRadiusM])
+  }, [filteredMembers, company, bundle.settings?.perimeterRadiusM])
+
+  // Movimientos de hoy (Ecuador): logs de Mi Camello + registros; fallback a registros cacheados.
+  const todayMovements = useMemo(() => {
+    const term = foldText(search)
+    const matchesSearch = (movement: LiveMovement): boolean => {
+      if (!term) return true
+      const member = memberByRef.get(movement.memberId)
+      return (
+        foldText(movement.memberName ?? member?.name).includes(term) ||
+        foldText(movement.email ?? member?.email).includes(term) ||
+        foldText(movement.note).includes(term)
+      )
+    }
+    const inArea = (movement: LiveMovement): boolean => {
+      if (areaFilter === 'all') return true
+      const member = memberByRef.get(movement.memberId)
+      return (movement.areaId ?? member?.areaId ?? null) === areaFilter
+    }
+    const fromWatchers = (bundle.movements ?? []).filter(
+      (movement) => movement.dateKey === today && inArea(movement) && matchesSearch(movement),
+    )
+    if (fromWatchers.length > 0) return fromWatchers
+    const synthesized: LiveMovement[] = []
+    for (const record of todayRecords) {
+      const member = memberById.get(record.memberId)
+      const base = {
+        source: 'companies_attendance' as const,
+        companyId: record.companyId,
+        memberId: record.memberId,
+        workerUid: member?.workerUid ?? null,
+        memberName: member?.name,
+        email: member?.email,
+        areaId: record.areaId ?? member?.areaId ?? null,
+        dateKey: today,
+        effectiveMinutes: record.effectiveMinutes,
+        note: record.note,
+        lat: member?.lastLocation?.lat ?? null,
+        lng: member?.lastLocation?.lng ?? null,
+        insideGeofence: member?.lastLocation?.insideGeofence ?? null,
+      }
+      if (record.kind === 'absence') {
+        synthesized.push({ ...base, id: `rec:${record.id}`, type: 'absence', timeLabel: record.date, at: null, checkIn: null, checkOut: null })
+      } else {
+        if (record.checkIn) synthesized.push({ ...base, id: `rec:${record.id}-in`, type: 'entry', timeLabel: record.checkIn, at: null, checkIn: record.checkIn, checkOut: record.checkOut ?? null })
+        if (record.checkOut) synthesized.push({ ...base, id: `rec:${record.id}-out`, type: 'exit', timeLabel: record.checkOut, at: null, checkIn: record.checkIn ?? null, checkOut: record.checkOut })
+      }
+    }
+    return synthesized.filter(matchesSearch)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bundle.movements, todayRecords, areaFilter, search, memberByRef, memberById, today])
 
   const applyMetric = (metric: MetricFilter) => {
     setMetricFilter(metric)
@@ -160,6 +281,7 @@ export function AttendancePage() {
       if (metricFilter === 'nonworked' && !(record.date === today && record.nonWorkedMinutes > 0)) return false
       if (metricFilter === 'absences' && record.kind !== 'absence') return false
       const member = bundle.members.find((item) => item.id === record.memberId)
+      if (areaFilter !== 'all' && (record.areaId ?? member?.areaId ?? null) !== areaFilter) return false
       if (!matchesAlphabet(member?.name, letter)) return false
       if (!term) return true
       return (
@@ -172,7 +294,7 @@ export function AttendancePage() {
       list = [...list].sort((a, b) => b.effectiveMinutes - a.effectiveMinutes)
     }
     return list
-  }, [bundle.attendance, bundle.members, kindFilter, metricFilter, search, letter, today])
+  }, [bundle.attendance, bundle.members, kindFilter, metricFilter, search, letter, today, areaFilter])
 
   const grouped = useMemo(() => {
     const map = new Map<string, AttendanceRecord[]>()
@@ -296,13 +418,56 @@ export function AttendancePage() {
             Tabla ejecutiva por área · toca una métrica para filtrar la lista de inmediato.
           </p>
         </div>
-        <Button onClick={openCreate} disabled={members.length === 0}>
-          <Plus className="h-4 w-4" />
-          Nuevo registro
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <PendingSyncBadge />
+          <Button onClick={openCreate} disabled={members.length === 0}>
+            <Plus className="h-4 w-4" />
+            Nuevo registro
+          </Button>
+        </div>
       </div>
 
       <WhatsAppAutomationPanel company={company} />
+
+      {/* Chips de áreas: filtran tarjetas, contadores GPS y movimientos al instante. */}
+      <div className="space-y-2">
+        <p className="label">Áreas de {company.name}</p>
+        <div className="hide-scrollbar flex gap-2 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => applyArea('all')}
+            aria-pressed={areaFilter === 'all'}
+            className={`shrink-0 rounded-full border px-3.5 py-2 text-[11px] font-bold transition ${
+              areaFilter === 'all'
+                ? 'border-[#10B981] bg-[#10B981] text-[#0D0F12]'
+                : 'border-line bg-surface2 text-muted hover:text-content'
+            }`}
+          >
+            Todas las áreas
+            <span className="ml-1.5 opacity-70">{members.length}</span>
+          </button>
+          {areaOptions.map((area) => {
+            const count = members.filter((member) => member.areaId === area.id).length
+            const active = areaFilter === area.id
+            return (
+              <button
+                key={area.id}
+                type="button"
+                onClick={() => applyArea(active ? 'all' : area.id)}
+                aria-pressed={active}
+                className={`shrink-0 rounded-full border px-3.5 py-2 text-[11px] font-bold uppercase tracking-wide transition ${
+                  active
+                    ? 'border-[#10B981] bg-[#10B981] text-[#0D0F12]'
+                    : 'border-line bg-surface2 text-muted hover:border-accent-green/50 hover:text-content'
+                }`}
+              >
+                {area.name}
+                <span className="ml-1.5 opacity-70">{count}</span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {metricCards.map((card) => (
@@ -348,6 +513,67 @@ export function AttendancePage() {
         <span className="text-[10px] text-muted">
           Ubicación sincronizada desde Mi Camello · tolerancia GPS ±4 m en el borde.
         </span>
+      </Card>
+
+      {/* Movimientos de hoy desde Mi Camello (filtrados por el chip de área activo). */}
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
+          <h3 className="text-sm font-semibold text-content">Movimientos de hoy</h3>
+          <Badge tone="neutral">{todayMovements.length} eventos</Badge>
+          <span className="text-[10px] text-muted">hora exacta Ecuador · entrada, salida, pausa y geocerca</span>
+        </div>
+        {todayMovements.length === 0 ? (
+          <p className="px-4 py-5 text-[11px] text-muted sm:px-5">
+            Sin movimientos hoy para el área seleccionada. Cuando el personal registre entrada,
+            salida o cruce de geocerca desde Mi Camello, aparecerá aquí al instante.
+          </p>
+        ) : (
+          <ul className="divide-line">
+            {todayMovements.slice(0, 30).map((movement) => {
+              const member = memberByRef.get(movement.memberId)
+              const name = movement.memberName ?? member?.name ?? 'Trabajador'
+              const category = movementCategory(movement.type)
+              const areaName =
+                bundle.areas.find((area) => area.id === (movement.areaId ?? member?.areaId))?.name ?? null
+              const tone =
+                category === 'entry' || category === 'inside'
+                  ? 'green'
+                  : category === 'exit' || category === 'outside' || category === 'absence'
+                    ? 'red'
+                    : category === 'pause'
+                      ? 'amber'
+                      : 'neutral'
+              return (
+                <li key={movement.id} className="flex flex-wrap items-center gap-2.5 px-4 py-2.5 sm:px-5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface2 text-[9px] font-bold text-content">
+                    {initials(name)}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block max-w-[220px] truncate text-xs font-semibold text-content">{name}</span>
+                    <span className="block text-[10px] text-muted">
+                      {areaName ?? 'Sin área'}
+                      {movement.insideGeofence === true
+                        ? ' · dentro de geocerca'
+                        : movement.insideGeofence === false
+                          ? ' · fuera de geocerca'
+                          : ''}
+                      {movement.note ? ` · ${movement.note}` : ''}
+                    </span>
+                  </span>
+                  <Badge tone={tone}>{movementLabel(movement)}</Badge>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-content">
+                    {movement.timeLabel}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        {todayMovements.length > 30 && (
+          <p className="border-t border-line px-4 py-2 text-[10px] text-muted sm:px-5">
+            Mostrando los 30 más recientes de {todayMovements.length} movimientos.
+          </p>
+        )}
       </Card>
 
       <div ref={tableRef} className="scroll-mt-24">
@@ -447,9 +673,11 @@ export function AttendancePage() {
                           ).length
                           const hasLocation = !!member?.lastLocation
                           const memberInside = member?.lastLocation
-                            ? isPointInsideGeofence(member.lastLocation.lat, member.lastLocation.lng, company, {
-                                radiusM: bundle.settings?.perimeterRadiusM,
-                              })
+                            ? typeof member.lastLocation.insideGeofence === 'boolean'
+                              ? member.lastLocation.insideGeofence
+                              : isPointInsideGeofence(member.lastLocation.lat, member.lastLocation.lng, company, {
+                                  radiusM: bundle.settings?.perimeterRadiusM,
+                                })
                             : null
                           return (
                             <tr key={record.id} className="transition hover:bg-surface2/60">

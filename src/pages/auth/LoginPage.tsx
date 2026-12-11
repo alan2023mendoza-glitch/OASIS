@@ -16,6 +16,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useLanguage } from '../../context/LanguageContext'
 import { Button } from '../../components/ui/Button'
 import { BrandMark } from '../../components/BrandMark'
+import { SplashScreen } from '../../components/layout/SplashScreen'
 
 const FEATURES = [
   {
@@ -47,14 +48,7 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null)
 
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas">
-        <div className="flex items-center gap-3 text-sm text-muted">
-          <span className="h-5 w-5 animate-spin rounded-full border-2 border-line border-t-accent-green" />
-          Cargando Oasis…
-        </div>
-      </div>
-    )
+    return <SplashScreen persist />
   }
 
   if (user) return <Navigate to="/" replace />

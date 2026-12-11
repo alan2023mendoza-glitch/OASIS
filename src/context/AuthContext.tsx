@@ -33,6 +33,7 @@ import {
   startDemoSession,
 } from '../lib/demoStore'
 import { ensureUserDoc, updateUserGeolocation } from '../lib/services'
+import { cacheSession, readCachedSession } from '../lib/offline'
 import {
   geolocationPermission,
   requestGeolocation,
@@ -83,10 +84,15 @@ function fromFirebaseUser(user: FirebaseUser): SessionUser {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<SessionUser | null>(() =>
-    isDemoSession() ? DEMO_USER : null,
+  const [user, setUser] = useState<SessionUser | null>(() => {
+    if (isDemoSession()) return DEMO_USER
+    // Sesión cacheada: la interfaz monta al instante incluso en modo avión.
+    const cached = readCachedSession()
+    return cached ? { ...cached } : null
+  })
+  const [loading, setLoading] = useState<boolean>(
+    () => !isDemoSession() && !readCachedSession(),
   )
-  const [loading, setLoading] = useState(true)
   const [geoStatus, setGeoStatus] = useState<GeoPermission>('prompt')
   const [geoError, setGeoError] = useState<string | null>(null)
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null)
@@ -129,14 +135,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const startAdminSession = useCallback(
     async (firebaseUser: FirebaseUser) => {
       const session = fromFirebaseUser(firebaseUser)
-      try {
-        await ensureUserDoc(firebaseUser)
-      } catch (error) {
-        console.error('No se pudo sincronizar el perfil administrativo', error)
-      }
+      // Primero la sesión local (cacheada): nunca esperar a la red para montar la UI.
+      cacheSession(session)
       userRef.current = session
       setUser(session)
       setLoading(false)
+      try {
+        void ensureUserDoc(firebaseUser).catch((error) => {
+          console.error('No se pudo sincronizar el perfil administrativo', error)
+        })
+      } catch (error) {
+        console.error('No se pudo sincronizar el perfil administrativo', error)
+      }
       if (!autoGeoRequested.current) {
         autoGeoRequested.current = true
         window.setTimeout(() => {
@@ -179,11 +189,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       console.warn('No se pudo completar el redirect de autenticación', error)
     })
 
+    // Red de seguridad offline: si Firebase Auth tarda más de 2.5s en responder
+    // (sin red y sin caché de sesión), se libera el loading hacia el login en
+    // lugar de quedar bloqueado. Con sesión cacheada el loading ya inició en false.
+    const safetyTimer = window.setTimeout(() => {
+      if (active) setLoading(false)
+    }, 2500)
+
     const unsubscribe = onAuthStateChanged(
       auth,
       (firebaseUser) => {
         if (!active) return
         if (!firebaseUser) {
+          cacheSession(null)
           setUser(null)
           setLoading(false)
           return
@@ -198,6 +216,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       active = false
+      window.clearTimeout(safetyTimer)
       unsubscribe()
     }
   }, [startAdminSession])
@@ -269,6 +288,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     if (isDemoSession()) {
       endDemoSession()
+      cacheSession(null)
       setUser(null)
       setCoordinates(null)
       setGeoStatus('prompt')
@@ -284,6 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
     await firebaseSignOut(auth)
+    cacheSession(null)
     setUser(null)
     setCoordinates(null)
     setGeoStatus('prompt')

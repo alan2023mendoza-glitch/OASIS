@@ -8,12 +8,15 @@ import type {
   Company,
   CompanySettings,
   Deduction,
+  LiveMovement,
   Member,
+  MemberLocation,
   PayrollRecord,
   WhatsAppTemplate,
 } from './types'
-import { nameLowercaseOf } from './utils'
-import { safeToISOString } from './dateUtils'
+import { foldText, nameLowercaseOf, normalizeEmail } from './utils'
+import { ecuadorDateKey, ecuadorTimeLabel, ecuadorTodayKey, recordEcuadorDateKey, safeDate, safeMillis } from './dateUtils'
+import { isEmptyPhone, normalizeEcuadorPhone, phoneFromRecord } from './whatsapp'
 
 export type Unsubscribe = () => void
 export type CompanySubName =
@@ -96,7 +99,7 @@ export function watchCompanySub<T>(
   const ref = collection(db, 'companies', companyId, name)
   const q =
     name === 'attendance'
-      ? query(ref, where('date', '>=', safeToISOString(Date.now() - 21 * 86400000).slice(0, 10)))
+      ? query(ref, where('date', '>=', ecuadorDateKey(Date.now() - 21 * 86400000)))
       : ref
 
   return onSnapshot(
@@ -255,6 +258,462 @@ export function watchCompanyCodeRequests(
     ),
   )
 
+  return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
+}
+
+/* ---------- Lectura unificada en tiempo real desde Mi Camello ---------- */
+
+type RawRecord = Record<string, unknown>
+
+function strField(record: RawRecord, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  }
+  return undefined
+}
+
+function numField(record: RawRecord, ...keys: string[]): number | null {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+    if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) return Number(value)
+  }
+  return null
+}
+
+function boolField(record: RawRecord | null | undefined, ...keys: string[]): boolean | null {
+  if (!record) return null
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'boolean') return value
+    if (value === 'true' || value === 'inside') return true
+    if (value === 'false' || value === 'outside') return false
+  }
+  return null
+}
+
+/** Normaliza lastLocation/lat/lng/insideGeofence venga en el formato que venga de Mi Camello. */
+export function locationFromRecord(record: RawRecord): MemberLocation | null {
+  const locRaw = record.lastLocation ?? record.location ?? record.geolocation ?? record.currentLocation
+  const base: RawRecord =
+    locRaw && typeof locRaw === 'object' ? (locRaw as RawRecord) : record
+  const lat = numField(base, 'lat', 'latitude') ?? numField(record, 'lat', 'latitude')
+  const lng = numField(base, 'lng', 'lon', 'longitude') ?? numField(record, 'lng', 'lon', 'longitude')
+  if (lat === null || lng === null || !Number.isFinite(lat) || !Number.isFinite(lng)) return null
+  const inside =
+    boolField(base, 'insideGeofence', 'inside_geofence') ??
+    boolField(record, 'insideGeofence', 'inside_geofence')
+  const accuracy = numField(base, 'accuracy') ?? undefined
+  const updatedAt =
+    safeMillis(base.updatedAt ?? base.timestamp) ?? safeMillis(record.lastLocationAt) ?? undefined
+  return {
+    lat,
+    lng,
+    ...(accuracy !== undefined ? { accuracy } : {}),
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+    insideGeofence: inside,
+  }
+}
+
+function normalizeSubMember(raw: Member): Member {
+  const record = raw as unknown as RawRecord
+  const location = locationFromRecord(record) ?? raw.lastLocation ?? null
+  const whatsapp = phoneFromRecord(record) || (raw.whatsapp ? normalizeEcuadorPhone(raw.whatsapp) : '')
+  return {
+    ...raw,
+    name: raw.name ?? strField(record, 'displayName', 'workerName') ?? 'Trabajador',
+    email: normalizeEmail(raw.email ?? strField(record, 'workerEmail') ?? ''),
+    phone: isEmptyPhone(raw.phone) && whatsapp ? whatsapp : raw.phone,
+    whatsapp: whatsapp || undefined,
+    lastLocation: location,
+  }
+}
+
+function normalizeCompanyMember(docId: string, data: RawRecord, companyId: string): Member {
+  let memberId = strField(data, 'memberId', 'member_id') ?? strField(data, 'id')
+  const workerUid = strField(data, 'workerUid', 'uid', 'userId') ?? null
+  if (!memberId || memberId === docId) {
+    memberId = workerUid && docId.startsWith(`${companyId}_`) ? docId.slice(companyId.length + 1) : docId
+  }
+  const statusRaw = strField(data, 'status')
+  const status = (['active', 'standby', 'terminated', 'terminated_auto', 'inactive'].includes(statusRaw ?? '')
+    ? statusRaw
+    : 'active') as Member['status']
+  const whatsapp = phoneFromRecord(data)
+  const createdAt = safeMillis(data.createdAt) ?? safeMillis(data.joinedAt) ?? 0
+  const genderRaw = strField(data, 'gender')
+  return {
+    id: memberId,
+    companyId,
+    areaId: strField(data, 'areaId') ?? null,
+    name: strField(data, 'name', 'displayName', 'workerName') ?? 'Trabajador',
+    email: normalizeEmail(strField(data, 'email', 'workerEmail') ?? ''),
+    phone: strField(data, 'phone', 'workerPhone') ?? (whatsapp || undefined),
+    whatsapp: whatsapp || undefined,
+    workerUid,
+    accessCode: strField(data, 'accessCode', 'code') ?? null,
+    code: strField(data, 'code', 'accessCode') ?? null,
+    gender: (['masculino', 'femenino', 'neutro'].includes(genderRaw ?? '') ? genderRaw : 'neutro') as Member['gender'],
+    status,
+    absenceCount: numField(data, 'absenceCount') ?? 0,
+    joinedAt: safeMillis(data.joinedAt) ?? createdAt,
+    createdAt,
+    lastLocation: locationFromRecord(data),
+    notes: strField(data, 'notes') ?? '',
+  }
+}
+
+/**
+ * Miembros unificados: `companies/{companyId}/members` (canónico Oasis) enriquecido
+ * con `company_members` (espejo Mi Camello: lastLocation con insideGeofence, WhatsApp,
+ * workerUid). Los que solo existan en el espejo se agregan como miembros.
+ */
+export function watchUnifiedMembers(
+  companyId: string,
+  callback: (members: Member[]) => void,
+): Unsubscribe {
+  if (isDemoSession()) {
+    const emit = () => {
+      const items = demoAll<Member>('members').filter((item) => item.companyId === companyId)
+      callback(items.map(normalizeSubMember).sort((a, b) => a.name.localeCompare(b.name, 'es')))
+    }
+    emit()
+    return subscribeDemo('members', emit)
+  }
+
+  let subMembers: Member[] = []
+  let linkMembers: Member[] = []
+
+  const emit = () => {
+    const merged = new Map<string, Member>()
+    subMembers.forEach((member) => merged.set(member.id, { ...member }))
+    for (const link of linkMembers) {
+      const existing =
+        merged.get(link.id) ??
+        [...merged.values()].find(
+          (member) =>
+            (link.workerUid && member.workerUid === link.workerUid) ||
+            (link.email && normalizeEmail(member.email) === link.email),
+        )
+      if (existing) {
+        existing.lastLocation = link.lastLocation ?? existing.lastLocation
+        if (isEmptyPhone(existing.phone) && link.phone) existing.phone = link.phone
+        if (!existing.whatsapp && link.whatsapp) existing.whatsapp = link.whatsapp
+        if (!existing.workerUid && link.workerUid) existing.workerUid = link.workerUid
+        if (!existing.areaId && link.areaId) existing.areaId = link.areaId
+      } else if (link.status !== 'terminated' && link.status !== 'terminated_auto') {
+        merged.set(link.id, { ...link })
+      }
+    }
+    callback([...merged.values()].sort((a, b) => a.name.localeCompare(b.name, 'es')))
+  }
+
+  const unsubscribes: FsUnsubscribe[] = []
+  unsubscribes.push(
+    onSnapshot(
+      collection(db, 'companies', companyId, 'members'),
+      (snapshot) => {
+        subMembers = mapDocs<Member>(snapshot.docs).map(normalizeSubMember)
+        emit()
+      },
+      (error) => {
+        console.error('No se pudieron escuchar los miembros de la empresa', error)
+        subMembers = []
+        emit()
+      },
+    ),
+    onSnapshot(
+      query(collection(db, 'company_members'), where('companyId', '==', companyId)),
+      (snapshot) => {
+        linkMembers = snapshot.docs.map((item) => normalizeCompanyMember(item.id, item.data() as RawRecord, companyId))
+        emit()
+      },
+      (error) => {
+        console.error('No se pudieron escuchar company_members', error)
+        linkMembers = []
+        emit()
+      },
+    ),
+  )
+  return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
+}
+
+export type MovementCategory =
+  | 'entry'
+  | 'exit'
+  | 'pause'
+  | 'inside'
+  | 'outside'
+  | 'absence'
+  | 'workday'
+  | 'other'
+
+export function movementCategory(type: string | null | undefined): MovementCategory {
+  const t = foldText(type ?? '')
+  if (!t) return 'other'
+  if (/salida|exit|check.?out|checkout|egreso/.test(t)) return 'exit'
+  if (/pausa|break|rest|descanso|bathroom|bano/.test(t)) return 'pause'
+  if (/entrada|entry|check.?in|checkin|ingreso/.test(t)) return 'entry'
+  if (/fuera|outside|fuera.*geocerca|geofence.?exit/.test(t)) return 'outside'
+  if (/dentro|inside|geofence.?enter/.test(t)) return 'inside'
+  if (/falta|absence|inasistencia|ausencia/.test(t)) return 'absence'
+  if (/jornada|workday|trabajo/.test(t)) return 'workday'
+  return 'other'
+}
+
+function firstMillis(record: RawRecord): number | null {
+  const candidates = [
+    record.timestamp,
+    record.eventAt,
+    record.checkedAt,
+    record.checkInAt,
+    record.createdAt,
+    record.time,
+    record.updatedAt,
+    record.date,
+  ]
+  for (const candidate of candidates) {
+    const ms = safeMillis(candidate)
+    if (ms !== null) return ms
+  }
+  return null
+}
+
+function ecuadorMillisFromDateTime(dateKey: string, time: string): number | null {
+  const m = time.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/)
+  if (!m) return null
+  const hh = m[1].padStart(2, '0')
+  const mm = m[2]
+  const ss = m[3] ?? '00'
+  const parsed = safeDate(`${dateKey}T${hh}:${mm}:${ss}-05:00`)
+  return parsed ? parsed.getTime() : null
+}
+
+function normalizeLogMovement(
+  id: string,
+  data: RawRecord,
+  companyId: string,
+  memberByRef: Map<string, Member>,
+): LiveMovement | null {
+  const dateKey = recordEcuadorDateKey(data)
+  if (!dateKey || dateKey !== ecuadorTodayKey()) return null
+  const memberId =
+    strField(data, 'memberId', 'member_id', 'workerUid', 'uid', 'userId') ?? ''
+  const member =
+    memberByRef.get(memberId) ??
+    [...memberByRef.values()].find(
+      (item) =>
+        item.workerUid === memberId ||
+        (strField(data, 'email', 'workerEmail') &&
+          normalizeEmail(item.email) === normalizeEmail(strField(data, 'email', 'workerEmail'))),
+    )
+  const type =
+    strField(data, 'type', 'action', 'event', 'eventType', 'kind', 'status', 'movement') ?? 'movimiento'
+  const at = firstMillis(data)
+  const loc = locationFromRecord(data)
+  return {
+    id: `log:${id}`,
+    source: 'attendance_logs',
+    companyId,
+    memberId: member?.id ?? memberId,
+    workerUid: strField(data, 'workerUid', 'uid', 'userId') ?? member?.workerUid ?? null,
+    memberName:
+      strField(data, 'memberName', 'workerName', 'displayName', 'name') ?? member?.name,
+    email: strField(data, 'email', 'workerEmail') ?? member?.email,
+    areaId: strField(data, 'areaId') ?? member?.areaId ?? null,
+    type,
+    dateKey,
+    timeLabel: at !== null ? ecuadorTimeLabel(at) : (strField(data, 'time', 'checkIn', 'checkOut') ?? '—'),
+    at,
+    checkIn: strField(data, 'checkIn') ?? null,
+    checkOut: strField(data, 'checkOut') ?? null,
+    effectiveMinutes: numField(data, 'effectiveMinutes') ?? undefined,
+    note: strField(data, 'note', 'notes', 'reason'),
+    lat: loc?.lat ?? numField(data, 'lat', 'latitude'),
+    lng: loc?.lng ?? numField(data, 'lng', 'lon', 'longitude'),
+    insideGeofence: loc?.insideGeofence ?? boolField(data, 'insideGeofence', 'inside_geofence'),
+  }
+}
+
+function movementsFromRecord(
+  record: AttendanceRecord,
+  memberById: Map<string, Member>,
+): LiveMovement[] {
+  const dateKey =
+    typeof record.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(record.date)
+      ? record.date.slice(0, 10)
+      : ecuadorDateKey(record.date)
+  if (dateKey !== ecuadorTodayKey()) return []
+  const member = memberById.get(record.memberId)
+  const base: Omit<LiveMovement, 'id' | 'type' | 'timeLabel' | 'at' | 'checkIn' | 'checkOut'> = {
+    source: 'companies_attendance',
+    companyId: record.companyId,
+    memberId: record.memberId,
+    workerUid: member?.workerUid ?? null,
+    memberName: member?.name,
+    email: member?.email,
+    areaId: record.areaId ?? member?.areaId ?? null,
+    dateKey,
+    effectiveMinutes: record.effectiveMinutes,
+    note: record.note,
+    lat: member?.lastLocation?.lat ?? null,
+    lng: member?.lastLocation?.lng ?? null,
+    insideGeofence: member?.lastLocation?.insideGeofence ?? null,
+  }
+  if (record.kind === 'absence') {
+    const at = safeMillis(record.createdAt)
+    return [
+      {
+        ...base,
+        id: `rec:${record.id}`,
+        type: 'absence',
+        timeLabel: at !== null ? ecuadorTimeLabel(at) : record.date,
+        at,
+        checkIn: null,
+        checkOut: null,
+      },
+    ]
+  }
+  const out: LiveMovement[] = []
+  if (record.checkIn) {
+    const at = ecuadorMillisFromDateTime(dateKey, record.checkIn) ?? safeMillis(record.createdAt)
+    out.push({
+      ...base,
+      id: `rec:${record.id}-in`,
+      type: 'entry',
+      timeLabel: at !== null ? ecuadorTimeLabel(at) : record.checkIn,
+      at,
+      checkIn: record.checkIn,
+      checkOut: record.checkOut ?? null,
+    })
+  }
+  if (record.checkOut) {
+    const at = ecuadorMillisFromDateTime(dateKey, record.checkOut)
+    out.push({
+      ...base,
+      id: `rec:${record.id}-out`,
+      type: 'exit',
+      timeLabel: at !== null ? ecuadorTimeLabel(at) : record.checkOut,
+      at,
+      checkIn: record.checkIn ?? null,
+      checkOut: record.checkOut,
+    })
+  }
+  if (out.length === 0) {
+    const at = safeMillis(record.createdAt)
+    out.push({
+      ...base,
+      id: `rec:${record.id}`,
+      type: 'workday',
+      timeLabel: at !== null ? ecuadorTimeLabel(at) : record.date,
+      at,
+      checkIn: null,
+      checkOut: null,
+    })
+  }
+  return out
+}
+
+/**
+ * Movimientos de hoy (Ecuador) escuchados simultáneamente desde
+ * `attendance_logs` y `companies/{companyId}/attendance`, con nombres/áreas
+ * resueltos desde los miembros unificados. Deduplica el mismo evento ±2 min
+ * prefiriendo el log de Mi Camello (trae hora exacta y GPS).
+ */
+export function watchLiveMovements(
+  companyId: string,
+  callback: (movements: LiveMovement[]) => void,
+): Unsubscribe {
+  if (isDemoSession()) {
+    const emitDemo = () => {
+      const members = demoAll<Member>('members').filter((item) => item.companyId === companyId)
+      const byId = new Map(members.map((member) => [member.id, member]))
+      const records = demoAll<AttendanceRecord>('attendance').filter(
+        (record) => record.companyId === companyId,
+      )
+      const movements = records
+        .flatMap((record) => movementsFromRecord(record, byId))
+        .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+      callback(movements)
+    }
+    emitDemo()
+    return subscribeDemo('attendance', emitDemo)
+  }
+
+  let logDocs: Array<{ id: string; data: RawRecord }> = []
+  let records: AttendanceRecord[] = []
+  let members: Member[] = []
+
+  const emit = () => {
+    const memberByRef = new Map<string, Member>()
+    members.forEach((member) => {
+      memberByRef.set(member.id, member)
+      if (member.workerUid) memberByRef.set(member.workerUid, member)
+      if (member.email) memberByRef.set(normalizeEmail(member.email), member)
+    })
+    const memberById = new Map(members.map((member) => [member.id, member]))
+    const logs = logDocs
+      .map((docItem) => normalizeLogMovement(docItem.id, docItem.data, companyId, memberByRef))
+      .filter((item): item is LiveMovement => item !== null)
+    const fromRecords = records.flatMap((record) => movementsFromRecord(record, memberById))
+
+    const kept: LiveMovement[] = []
+    const isDuplicateOfKept = (candidate: LiveMovement): boolean =>
+      kept.some(
+        (item) =>
+          item.memberId === candidate.memberId &&
+          item.memberId !== '' &&
+          movementCategory(item.type) === movementCategory(candidate.type) &&
+          item.at !== null &&
+          candidate.at !== null &&
+          Math.abs(item.at - candidate.at) <= 120000,
+      )
+    // Primero los logs (hora exacta/GPS de Mi Camello), luego los registros Oasis.
+    ;[...logs].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).forEach((item) => {
+      if (!isDuplicateOfKept(item)) kept.push(item)
+    })
+    fromRecords.forEach((item) => {
+      if (!isDuplicateOfKept(item)) kept.push(item)
+    })
+    callback(kept.sort((a, b) => (b.at ?? 0) - (a.at ?? 0)))
+  }
+
+  const unsubscribes: FsUnsubscribe[] = []
+  unsubscribes.push(
+    watchUnifiedMembers(companyId, (items) => {
+      members = items
+      emit()
+    }),
+    onSnapshot(
+      query(collection(db, 'attendance_logs'), where('companyId', '==', companyId)),
+      (snapshot) => {
+        logDocs = snapshot.docs.map((item) => ({ id: item.id, data: item.data() as RawRecord }))
+        emit()
+      },
+      (error) => {
+        console.error('No se pudieron escuchar attendance_logs', error)
+        logDocs = []
+        emit()
+      },
+    ),
+    onSnapshot(
+      query(
+        collection(db, 'companies', companyId, 'attendance'),
+        where('date', '>=', ecuadorDateKey(Date.now() - 21 * 86400000)),
+      ),
+      (snapshot) => {
+        records = mapDocs<AttendanceRecord>(snapshot.docs)
+        emit()
+      },
+      (error) => {
+        console.error('No se pudieron escuchar los movimientos de la empresa', error)
+        records = []
+        emit()
+      },
+    ),
+  )
   return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
 }
 

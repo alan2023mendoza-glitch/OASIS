@@ -105,3 +105,79 @@ export function safeToISOString(value: any): string {
     return new Date().toISOString()
   }
 }
+
+/* ---------- Zona horaria Ecuador (America/Guayaquil) ---------- */
+
+export const ECUADOR_TIMEZONE = 'America/Guayaquil'
+
+/** Clave `yyyy-MM-dd` de un instante en Ecuador, usando `safeDate` (nunca lanza). */
+export function ecuadorDateKey(value: any = Date.now()): string {
+  const date = safeDate(value) ?? safeDate(Date.now()) ?? new Date()
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: ECUADOR_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date)
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
+    const key = `${get('year')}-${get('month')}-${get('day')}`
+    if (/^\d{4}-\d{2}-\d{2}$/.test(key)) return key
+  } catch {
+    /* fallback inferior */
+  }
+  return date.toISOString().slice(0, 10)
+}
+
+/** Hoy en Ecuador (`yyyy-MM-dd`). */
+export function ecuadorTodayKey(value: any = Date.now()): string {
+  return ecuadorDateKey(value)
+}
+
+/** Hora exacta `HH:mm:ss` en Ecuador para un instante (movimientos en vivo). */
+export function ecuadorTimeLabel(value: any): string {
+  const date = safeDate(value)
+  if (!date) return '—'
+  try {
+    return new Intl.DateTimeFormat('es-EC', {
+      timeZone: ECUADOR_TIMEZONE,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(date)
+  } catch {
+    return date.toTimeString().slice(0, 8)
+  }
+}
+
+/**
+ * Fecha `yyyy-MM-dd` Ecuador de un registro Mi Camello: si trae `date` como
+ * string `yyyy-MM-dd` se respeta; si no, se deriva del timestamp con `safeDate`.
+ */
+export function recordEcuadorDateKey(record: Record<string, unknown> | null | undefined): string | null {
+  if (!record) return null
+  const dateField = record.date
+  if (typeof dateField === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateField.trim())) {
+    return dateField.trim().slice(0, 10)
+  }
+  const candidates = [
+    record.timestamp,
+    record.eventAt,
+    record.checkedAt,
+    record.checkInAt,
+    record.createdAt,
+    record.time,
+    record.updatedAt,
+    dateField,
+  ]
+  for (const candidate of candidates) {
+    if (candidate !== null && candidate !== undefined && candidate !== '') {
+      const parsed = safeDate(candidate)
+      if (parsed) return ecuadorDateKey(parsed)
+      // Timestamp serializado aún no parseable: seguir probando el resto de campos.
+    }
+  }
+  const fromDate = safeDate(dateField)
+  return fromDate ? ecuadorDateKey(fromDate) : null
+}

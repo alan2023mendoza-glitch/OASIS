@@ -2,20 +2,17 @@ import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { format, startOfWeek } from 'date-fns'
 import { es } from 'date-fns/locale'
-import { safeDate, safeMillis, safeToISOString } from './dateUtils'
+import { ecuadorDateKey, safeDate, safeMillis, safeToISOString } from './dateUtils'
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))
 }
 
 export function todayKey(date: any = Date.now()): string {
+  // "Hoy" de la operación es siempre Ecuador (America/Guayaquil), sin importar
+  // la zona horaria del dispositivo.
   const safe = safeDate(date) ?? safeDate(Date.now())
-  if (!safe) return safeToISOString(Date.now()).slice(0, 10)
-  try {
-    return format(safe, 'yyyy-MM-dd')
-  } catch {
-    return safeToISOString(safe).slice(0, 10)
-  }
+  return ecuadorDateKey(safe ?? Date.now())
 }
 
 export function weekStartKey(date: any = Date.now()): string {

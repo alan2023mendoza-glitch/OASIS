@@ -4,6 +4,7 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  enableIndexedDbPersistence,
   getFirestore,
   type Firestore,
 } from 'firebase/firestore'
@@ -45,14 +46,25 @@ export const auth: Auth = getAuth(app)
 
 export const db: Firestore = (() => {
   try {
+    // Modo offline real: caché persistente IndexedDB compartida entre pestañas.
+    // Las lecturas (onSnapshot) y escrituras encoladas funcionan sin internet.
     return initializeFirestore(app, {
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
       }),
     })
   } catch (error) {
-    console.warn('Persistencia offline no disponible, usando cache en memoria.', error)
-    return getFirestore(app)
+    console.warn('persistentLocalCache no disponible; intentando enableIndexedDbPersistence.', error)
+    const fallback = getFirestore(app)
+    try {
+      // Respaldo clásico (ej. WebView sin soporte multi-tab): misma caché IndexedDB.
+      void enableIndexedDbPersistence(fallback).catch((persistError) => {
+        console.warn('Persistencia IndexedDB no disponible, usando caché en memoria.', persistError)
+      })
+    } catch (persistError) {
+      console.warn('enableIndexedDbPersistence no disponible.', persistError)
+    }
+    return fallback
   }
 })()
 
