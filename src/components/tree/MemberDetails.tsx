@@ -19,13 +19,14 @@ import { openWhatsApp } from '../../lib/whatsapp'
 import { dismissalTemplateKey, renderTemplate } from '../../lib/templates'
 import { downloadCertificate, printCertificate } from '../../lib/certificate'
 import { recordCertificate } from '../../lib/services'
-import { activeDeductionsFor, memberMetrics } from '../../lib/metrics'
-import { formatMoney, formatMinutes , isTerminatedStatus} from '../../lib/utils'
+import { activeDeductionsFor, computeLiveMemberMetrics, useNowTick } from '../../lib/metrics'
+import { formatLiveDuration, formatMoney, formatMinutes , isTerminatedStatus} from '../../lib/utils'
 import type {
   AttendanceRecord,
   Company,
   CompanySettings,
   Deduction,
+  LiveMovement,
   Member,
   WhatsAppTemplate,
 } from '../../lib/types'
@@ -51,6 +52,7 @@ interface Props {
   areaName: string
   settings: CompanySettings | null
   attendance: AttendanceRecord[]
+  movements?: LiveMovement[]
   deductions: Deduction[]
   templates: WhatsAppTemplate[]
   onAddDeduction: (member: Member) => void
@@ -65,6 +67,7 @@ export function MemberDetails({
   areaName,
   settings,
   attendance,
+  movements,
   deductions,
   templates,
   onAddDeduction,
@@ -73,7 +76,13 @@ export function MemberDetails({
   onSettleDeduction,
 }: Props) {
   const toast = useToast()
-  const metrics = memberMetrics(attendance, member.id)
+  // Conteo en vivo: primera pasada detecta el tramo abierto y useNowTick
+  // refresca cada segundo mientras el trabajador sigue dentro de la geocerca.
+  const firstPass = computeLiveMemberMetrics(member, attendance, movements ?? [], Date.now())
+  const nowMs = useNowTick(Boolean(firstPass.isLive))
+  const metrics = firstPass.isLive
+    ? computeLiveMemberMetrics(member, attendance, movements ?? [], nowMs)
+    : firstPass
   const activeDeductions = activeDeductionsFor(deductions, member.id)
   const deductionTotal = activeDeductions.reduce((total, deduction) => total + deduction.amount, 0)
   const limit = settings?.absenceLimit ?? 3
@@ -177,42 +186,50 @@ export function MemberDetails({
     })
   }
 
+  const liveBucket = (bucket: 'effective' | 'nonWorked' | 'bathroom') =>
+    Boolean(metrics.isLive && metrics.liveBuckets?.includes(bucket))
   const metricTiles = [
     {
       label: 'Tiempo efectivo hoy',
-      value: formatMinutes(metrics.todayEffective),
+      value: formatLiveDuration(metrics.todayEffectiveSeconds ?? metrics.todayEffective * 60, liveBucket('effective')),
       icon: Clock3,
       tone: 'text-accent-green',
+      live: liveBucket('effective'),
     },
     {
       label: 'Efectivo semanal',
-      value: formatMinutes(metrics.weekEffective),
+      value: formatLiveDuration(metrics.weekEffectiveSeconds ?? metrics.weekEffective * 60, liveBucket('effective')),
       icon: CheckCircle2,
       tone: 'text-accent-green',
+      live: liveBucket('effective'),
     },
     {
       label: 'No trabajado hoy',
-      value: formatMinutes(metrics.todayNonWorked),
+      value: formatLiveDuration(metrics.todayNonWorkedSeconds ?? metrics.todayNonWorked * 60, liveBucket('nonWorked')),
       icon: TimerOff,
       tone: 'text-accent-red',
+      live: liveBucket('nonWorked'),
     },
     {
       label: 'No trabajado semanal',
-      value: formatMinutes(metrics.weekNonWorked),
+      value: formatLiveDuration(metrics.weekNonWorkedSeconds ?? metrics.weekNonWorked * 60, liveBucket('nonWorked')),
       icon: TimerOff,
       tone: 'text-accent-red',
+      live: liveBucket('nonWorked'),
     },
     {
       label: 'Baño / descanso hoy',
-      value: formatMinutes(metrics.todayBathroom),
+      value: formatLiveDuration(metrics.todayBathroomSeconds ?? metrics.todayBathroom * 60, liveBucket('bathroom')),
       icon: ShowerHead,
       tone: 'text-accent-amber',
+      live: liveBucket('bathroom'),
     },
     {
       label: 'Baño / descanso semanal',
-      value: formatMinutes(metrics.weekBathroom),
+      value: formatLiveDuration(metrics.weekBathroomSeconds ?? metrics.weekBathroom * 60, liveBucket('bathroom')),
       icon: ShowerHead,
       tone: 'text-accent-amber',
+      live: liveBucket('bathroom'),
     },
   ]
 
@@ -256,6 +273,12 @@ export function MemberDetails({
             <div className="flex items-center gap-1.5 text-muted">
               <tile.icon className={`h-3.5 w-3.5 ${tile.tone}`} />
               <span className="text-[10px] font-semibold uppercase tracking-wide">{tile.label}</span>
+              {tile.live && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-accent-green/15 px-1.5 py-px text-[8px] font-bold uppercase tracking-wide text-accent-green">
+                  <span className="h-1 w-1 animate-pulse rounded-full bg-accent-green" />
+                  En vivo
+                </span>
+              )}
             </div>
             <p className="mt-2 font-display text-lg font-semibold text-content">{tile.value}</p>
           </div>

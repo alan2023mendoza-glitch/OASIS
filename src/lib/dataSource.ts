@@ -110,8 +110,39 @@ export function watchCompanySub<T>(
         const cutoff = ecuadorDateKey(Date.now() - 21 * 86400000)
         items = (items as AttendanceRecord[])
           .map((record) => {
-            const derived = recordEcuadorDateKey(record as unknown as RawRecord)
-            return derived && derived !== record.date ? { ...record, date: derived } : record
+            const raw = record as unknown as RawRecord
+            const derived = recordEcuadorDateKey(raw)
+            const normalized: AttendanceRecord = {
+              ...record,
+              date: derived ?? record.date,
+              userId: strField(raw, 'userId', 'uid', 'workerUid') ?? record.userId ?? null,
+              userEmail:
+                strField(raw, 'userEmail', 'email', 'workerEmail')?.toLowerCase() ??
+                record.userEmail ??
+                record.email ??
+                null,
+              email: strField(raw, 'email', 'userEmail', 'workerEmail')?.toLowerCase() ?? record.email ?? null,
+              status: strField(raw, 'status') ?? record.status ?? null,
+              isWorking: boolField(raw, 'isWorking', 'working', 'onShift') ?? record.isWorking,
+              insideGeofence:
+                boolField(raw, 'insideGeofence', 'inside_geofence') ??
+                locationFromRecord(raw)?.insideGeofence ??
+                record.insideGeofence ??
+                null,
+              effectiveSeconds:
+                numField(raw, 'effectiveSeconds', 'effective_seconds') ?? record.effectiveSeconds,
+              nonWorkedSeconds:
+                numField(raw, 'nonWorkedSeconds', 'non_worked_seconds', 'nonWorked_seconds') ??
+                record.nonWorkedSeconds,
+              bathroomSeconds:
+                numField(raw, 'bathroomSeconds', 'bathroom_seconds', 'bathroomRestSeconds') ??
+                record.bathroomSeconds,
+              lastHeartbeat:
+                safeMillis(raw.lastHeartbeat ?? raw.heartbeatAt ?? raw.lastPingAt) ??
+                record.lastHeartbeat ??
+                null,
+            }
+            return normalized
           })
           .filter((record) => !record.date || record.date >= cutoff) as unknown as T[]
       }
@@ -365,6 +396,8 @@ function normalizeSubMember(raw: Member): Member {
     phone: isEmptyPhone(raw.phone) && whatsapp ? whatsapp : raw.phone,
     whatsapp: whatsapp || undefined,
     lastLocation: location,
+    userId: strField(record, 'userId', 'uid', 'workerUid') ?? raw.userId ?? raw.workerUid ?? null,
+    workerUid: strField(record, 'workerUid', 'userId', 'uid') ?? raw.workerUid ?? raw.userId ?? null,
     isWorking: shift.isWorking ?? raw.isWorking,
     activeShift: shift.activeShift ?? raw.activeShift,
     shiftStartedAt: shift.shiftStartedAt ?? raw.shiftStartedAt ?? null,
@@ -394,6 +427,7 @@ function normalizeCompanyMember(docId: string, data: RawRecord, companyId: strin
     phone: strField(data, 'phone', 'workerPhone') ?? (whatsapp || undefined),
     whatsapp: whatsapp || undefined,
     workerUid,
+    userId: strField(data, 'userId', 'uid', 'workerUid') ?? workerUid,
     accessCode: strField(data, 'accessCode', 'code') ?? null,
     code: strField(data, 'code', 'accessCode') ?? null,
     gender: (['masculino', 'femenino', 'neutro'].includes(genderRaw ?? '') ? genderRaw : 'neutro') as Member['gender'],
@@ -444,6 +478,7 @@ export function watchUnifiedMembers(
         if (isEmptyPhone(existing.phone) && link.phone) existing.phone = link.phone
         if (!existing.whatsapp && link.whatsapp) existing.whatsapp = link.whatsapp
         if (!existing.workerUid && link.workerUid) existing.workerUid = link.workerUid
+        if (!existing.userId && (link.userId || link.workerUid)) existing.userId = link.userId ?? link.workerUid
         if (!existing.areaId && link.areaId) existing.areaId = link.areaId
         if (link.isWorking || link.activeShift) {
           existing.isWorking = link.isWorking ?? existing.isWorking
@@ -558,8 +593,11 @@ function normalizeLogMovement(
     [...memberByRef.values()].find(
       (item) =>
         item.workerUid === memberId ||
-        (strField(data, 'email', 'workerEmail') &&
-          normalizeEmail(item.email) === normalizeEmail(strField(data, 'email', 'workerEmail'))) ||
+        (strField(data, 'userEmail', 'email', 'workerEmail') &&
+          normalizeEmail(item.email) ===
+            normalizeEmail(strField(data, 'userEmail', 'email', 'workerEmail'))) ||
+        item.userId === memberId ||
+        (item.userId && item.userId === strField(data, 'userId', 'uid', 'workerUid')) ||
         (strField(data, 'memberName', 'workerName', 'displayName', 'name') &&
           foldText(item.name) === foldText(strField(data, 'memberName', 'workerName', 'displayName', 'name'))),
     )
@@ -573,9 +611,24 @@ function normalizeLogMovement(
     companyId,
     memberId: member?.id ?? memberId,
     workerUid: strField(data, 'workerUid', 'uid', 'userId') ?? member?.workerUid ?? null,
+    userId: strField(data, 'userId', 'uid', 'workerUid') ?? member?.userId ?? member?.workerUid ?? null,
+    userEmail: strField(data, 'userEmail', 'email', 'workerEmail')?.toLowerCase() ?? member?.email,
+    status: strField(data, 'status') ?? null,
+    isWorking:
+      boolField(data, 'isWorking', 'working', 'onShift') ??
+      (strField(data, 'status') === 'working' ? true : undefined),
+    effectiveSeconds: numField(data, 'effectiveSeconds', 'effective_seconds') ?? undefined,
+    nonWorkedSeconds:
+      numField(data, 'nonWorkedSeconds', 'non_worked_seconds') ?? undefined,
+    bathroomSeconds:
+      numField(data, 'bathroomSeconds', 'bathroom_seconds', 'bathroomRestSeconds') ?? undefined,
+    nonWorkedMinutes: numField(data, 'nonWorkedMinutes') ?? undefined,
+    bathroomMinutes: numField(data, 'bathroomMinutes') ?? undefined,
+    lastHeartbeat:
+      safeMillis(data.lastHeartbeat ?? data.heartbeatAt ?? data.lastPingAt) ?? at,
     memberName:
       strField(data, 'memberName', 'workerName', 'displayName', 'name') ?? member?.name,
-    email: strField(data, 'email', 'workerEmail') ?? member?.email,
+    email: strField(data, 'userEmail', 'email', 'workerEmail') ?? member?.email,
     areaId: strField(data, 'areaId') ?? member?.areaId ?? null,
     type,
     dateKey,
@@ -600,21 +653,39 @@ function movementsFromRecord(
       ? record.date.slice(0, 10)
       : ecuadorDateKey(record.date)
   if (dateKey !== ecuadorTodayKey()) return []
-  const member = memberById.get(record.memberId)
+  const member =
+    memberById.get(record.memberId) ??
+    [...memberById.values()].find(
+      (item) =>
+        (record.userId && (item.userId === record.userId || item.workerUid === record.userId)) ||
+        (record.userEmail &&
+          normalizeEmail(item.email) === normalizeEmail(record.userEmail)) ||
+        (record.email && normalizeEmail(item.email) === normalizeEmail(record.email)),
+    )
   const base: Omit<LiveMovement, 'id' | 'type' | 'timeLabel' | 'at' | 'checkIn' | 'checkOut'> = {
     source: 'companies_attendance',
     companyId: record.companyId,
-    memberId: record.memberId,
+    memberId: member?.id ?? record.memberId,
     workerUid: member?.workerUid ?? null,
+    userId: record.userId ?? member?.userId ?? member?.workerUid ?? null,
+    userEmail: record.userEmail ?? record.email ?? member?.email,
+    status: record.status ?? null,
+    isWorking: record.isWorking ?? (record.status === 'working' ? true : undefined),
+    effectiveSeconds: record.effectiveSeconds,
+    nonWorkedSeconds: record.nonWorkedSeconds,
+    bathroomSeconds: record.bathroomSeconds,
+    nonWorkedMinutes: record.nonWorkedMinutes,
+    bathroomMinutes: record.bathroomMinutes,
+    lastHeartbeat: record.lastHeartbeat ?? null,
     memberName: member?.name,
-    email: member?.email,
+    email: record.userEmail ?? record.email ?? member?.email,
     areaId: record.areaId ?? member?.areaId ?? null,
     dateKey,
     effectiveMinutes: record.effectiveMinutes,
     note: record.note,
     lat: member?.lastLocation?.lat ?? null,
     lng: member?.lastLocation?.lng ?? null,
-    insideGeofence: member?.lastLocation?.insideGeofence ?? null,
+    insideGeofence: record.insideGeofence ?? member?.lastLocation?.insideGeofence ?? null,
   }
   if (record.kind === 'absence') {
     const at = safeMillis(record.createdAt)

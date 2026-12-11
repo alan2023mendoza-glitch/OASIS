@@ -169,6 +169,8 @@ export interface Member {
   cvFileName?: string
   /** UID de Firebase del trabajador en Mi Camello, si su solicitud fue vinculada. */
   workerUid?: string | null
+  /** Alias userId de Mi Camello (= workerUid): clave de cruce flexible de asistencias. */
+  userId?: string | null
   /** Código de acceso de 6 caracteres entregado al trabajador (cruce con Mi Camello). */
   accessCode?: string | null
   gender: MemberGender
@@ -199,6 +201,10 @@ export interface AttendanceRecord {
   id: string
   companyId: string
   memberId: string
+  /** Cruce flexible Mi Camello: userId de la cuenta del trabajador. */
+  userId?: string | null
+  userEmail?: string | null
+  email?: string | null
   areaId?: string | null
   date: string
   kind: AttendanceKind
@@ -207,6 +213,16 @@ export interface AttendanceRecord {
   effectiveMinutes: number
   nonWorkedMinutes: number
   bathroomMinutes: number
+  /** Segundos exactos reportados por Mi Camello (si existen, mandan sobre minutos*60). */
+  effectiveSeconds?: number
+  nonWorkedSeconds?: number
+  bathroomSeconds?: number
+  /** Estado en vivo del registro: 'working' mientras la jornada sigue abierta. */
+  status?: string | null
+  isWorking?: boolean
+  insideGeofence?: boolean | null
+  /** Último heartbeat del trabajador en turno (epoch ms): base del conteo en vivo. */
+  lastHeartbeat?: number | null
   source: AttendanceSource
   note?: string
   createdAt: number
@@ -310,6 +326,17 @@ export interface LiveMovement {
   companyId: string
   memberId: string
   workerUid?: string | null
+  /** userId crudo del log (clave de cruce flexible). */
+  userId?: string | null
+  userEmail?: string | null
+  status?: string | null
+  isWorking?: boolean
+  effectiveSeconds?: number
+  nonWorkedSeconds?: number
+  bathroomSeconds?: number
+  nonWorkedMinutes?: number
+  bathroomMinutes?: number
+  lastHeartbeat?: number | null
   memberName?: string
   email?: string
   areaId?: string | null
@@ -350,6 +377,17 @@ export interface MemberMetrics {
   weekEffective: number
   weekNonWorked: number
   weekBathroom: number
+  /** Precisión en segundos (incluye el tramo en vivo desde lastHeartbeat). */
+  todayEffectiveSeconds?: number
+  todayNonWorkedSeconds?: number
+  todayBathroomSeconds?: number
+  weekEffectiveSeconds?: number
+  weekNonWorkedSeconds?: number
+  weekBathroomSeconds?: number
+  /** True mientras hay un tramo en vivo contando segundo a segundo. */
+  isLive?: boolean
+  liveBuckets?: Array<'effective' | 'nonWorked' | 'bathroom'>
+  lastHeartbeat?: number | null
 }
 
 export interface TerminationResult {

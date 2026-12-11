@@ -27,8 +27,8 @@ import {
   DeductionModal,
   TerminateModal,
 } from './CompanyModals'
-import { memberMetrics } from '../../lib/metrics'
-import { formatMinutes, initials , isTerminatedStatus} from '../../lib/utils'
+import { computeLiveMemberMetrics, useNowTick } from '../../lib/metrics'
+import { formatLiveDuration, initials , isTerminatedStatus} from '../../lib/utils'
 import { settleDeduction, verifyCompany } from '../../lib/services'
 import type { Area, Company, Deduction, Member } from '../../lib/types'
 
@@ -507,6 +507,7 @@ function AreaBranch({
                   expanded={expandedMembers.has(member.id)}
                   onToggle={() => onToggleMember(member.id)}
                   attendance={bundle.attendance}
+                  movements={bundle.movements}
                   deductions={bundle.deductions}
                   templates={bundle.templates}
                   settings={bundle.settings}
@@ -533,6 +534,7 @@ function MemberRow({
   expanded,
   onToggle,
   attendance,
+  movements,
   deductions,
   templates,
   settings,
@@ -548,6 +550,7 @@ function MemberRow({
   expanded: boolean
   onToggle: () => void
   attendance: ReturnType<typeof useData>['bundles'][string]['attendance']
+  movements: ReturnType<typeof useData>['bundles'][string]['movements']
   deductions: Deduction[]
   templates: ReturnType<typeof useData>['bundles'][string]['templates']
   settings: ReturnType<typeof useData>['bundles'][string]['settings']
@@ -556,7 +559,12 @@ function MemberRow({
   onTerminate: () => void
   onSettle: (deduction: Deduction) => void
 }) {
-  const metrics = memberMetrics(attendance, member.id)
+  // Hoy en vivo: refresca cada segundo mientras trabaja dentro de la geocerca.
+  const firstPass = computeLiveMemberMetrics(member, attendance, movements, Date.now())
+  const nowMs = useNowTick(Boolean(firstPass.isLive))
+  const metrics = firstPass.isLive
+    ? computeLiveMemberMetrics(member, attendance, movements, nowMs)
+    : firstPass
   const memberDeductions = deductions.filter((deduction) => deduction.memberId === member.id)
   const limit = settings?.absenceLimit ?? 3
 
@@ -592,7 +600,10 @@ function MemberRow({
             <span className="truncate">{member.email}</span>
             {member.phone && <span className="hidden sm:inline">{member.phone}</span>}
             <span className="inline-flex items-center gap-1 text-accent-green">
-              hoy {formatMinutes(metrics.todayEffective)}
+              hoy {formatLiveDuration(metrics.todayEffectiveSeconds ?? metrics.todayEffective * 60, Boolean(metrics.isLive && metrics.liveBuckets?.includes('effective')))}
+              {metrics.isLive && (
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent-green" aria-label="En vivo" />
+              )}
             </span>
             {memberDeductions.filter((deduction) => deduction.status !== 'paid').length > 0 && (
               <span className="text-accent-amber">
@@ -632,6 +643,7 @@ function MemberRow({
           areaName={areaName}
           settings={settings}
           attendance={attendance}
+          movements={movements}
           deductions={deductions}
           templates={templates}
           onAddDeduction={() => onAddDeduction()}

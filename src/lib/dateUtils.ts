@@ -134,6 +134,33 @@ export function ecuadorTodayKey(value: any = Date.now()): string {
   return ecuadorDateKey(value)
 }
 
+function formatUtcYmd(date: Date): string {
+  const y = date.getUTCFullYear()
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0')
+  const d = String(date.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+/** Lunes de la semana (lunes–domingo) en America/Guayaquil para el instante dado. */
+export function ecuadorWeekStartKey(value: any = Date.now()): string {
+  const key = ecuadorDateKey(value)
+  const [y, m, d] = key.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d, 12))
+  const day = date.getUTCDay() // 0=domingo … 6=sábado
+  const diffToMonday = day === 0 ? -6 : 1 - day
+  date.setUTCDate(date.getUTCDate() + diffToMonday)
+  return formatUtcYmd(date)
+}
+
+/** Domingo de la semana (lunes–domingo) en America/Guayaquil para el instante dado. */
+export function ecuadorWeekEndKey(value: any = Date.now()): string {
+  const start = ecuadorWeekStartKey(value)
+  const [y, m, d] = start.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d, 12))
+  date.setUTCDate(date.getUTCDate() + 6)
+  return formatUtcYmd(date)
+}
+
 /** Hora exacta `HH:mm:ss` en Ecuador para un instante (movimientos en vivo). */
 export function ecuadorTimeLabel(value: any): string {
   const date = safeDate(value)

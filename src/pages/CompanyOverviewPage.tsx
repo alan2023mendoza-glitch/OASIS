@@ -39,11 +39,11 @@ export function CompanyOverviewPage() {
   )
 
   const weeklyEffective = activeMembers.reduce(
-    (total, member) => total + memberMetrics(bundle.attendance, member.id).weekEffective,
+    (total, member) => total + memberMetrics(bundle.attendance, member, bundle.movements).weekEffective,
     0,
   )
   const weeklyBathroom = activeMembers.reduce(
-    (total, member) => total + memberMetrics(bundle.attendance, member.id).weekBathroom,
+    (total, member) => total + memberMetrics(bundle.attendance, member, bundle.movements).weekBathroom,
     0,
   )
 

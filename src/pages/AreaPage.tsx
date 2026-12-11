@@ -78,7 +78,7 @@ export function AreaPage() {
   }
 
   const totalEffectiveToday = members.reduce(
-    (total, member) => total + memberMetrics(bundle.attendance, member.id).todayEffective,
+    (total, member) => total + memberMetrics(bundle.attendance, member, bundle.movements).todayEffective,
     0,
   )
 
@@ -137,7 +137,7 @@ export function AreaPage() {
       ) : (
         <div className="space-y-3">
           {members.map((member) => {
-            const metrics = memberMetrics(bundle.attendance, member.id)
+            const metrics = memberMetrics(bundle.attendance, member, bundle.movements)
             const isOpen = expanded.has(member.id)
             return (
               <section key={member.id} className="card overflow-hidden">
@@ -179,6 +179,7 @@ export function AreaPage() {
                     areaName={area.name}
                     settings={bundle.settings}
                     attendance={bundle.attendance}
+                    movements={bundle.movements}
                     deductions={bundle.deductions}
                     templates={bundle.templates}
                     onAddDeduction={() => setDeductionTarget(member)}

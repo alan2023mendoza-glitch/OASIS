@@ -1,8 +1,8 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
-import { format, startOfWeek } from 'date-fns'
+import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
-import { ecuadorDateKey, safeDate, safeMillis, safeToISOString } from './dateUtils'
+import { ecuadorDateKey, ecuadorWeekStartKey, safeDate, safeMillis } from './dateUtils'
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))
@@ -16,13 +16,23 @@ export function todayKey(date: any = Date.now()): string {
 }
 
 export function weekStartKey(date: any = Date.now()): string {
+  // Semana lunes–domingo en America/Guayaquil (no en la zona del dispositivo).
   const safe = safeDate(date) ?? safeDate(Date.now())
-  if (!safe) return safeToISOString(Date.now()).slice(0, 10)
-  try {
-    return format(startOfWeek(safe, { weekStartsOn: 1 }), 'yyyy-MM-dd')
-  } catch {
-    return safeToISOString(safe).slice(0, 10)
-  }
+  return ecuadorWeekStartKey(safe ?? Date.now())
+}
+
+/**
+ * Duración legible para contadores en vivo: minutos y, mientras corre el
+ * segundo a segundo, también los segundos ("12m 34s" / "1h 05m 09s").
+ */
+export function formatLiveDuration(totalSeconds: number | null | undefined, live = false): string {
+  const value = Math.max(0, Math.round(totalSeconds ?? 0))
+  if (!live) return formatMinutes(Math.floor(value / 60))
+  const hours = Math.floor(value / 3600)
+  const minutes = Math.floor((value % 3600) / 60)
+  const seconds = value % 60
+  if (hours === 0) return `${minutes}m ${String(seconds).padStart(2, '0')}s`
+  return `${hours}h ${String(minutes).padStart(2, '0')}m ${String(seconds).padStart(2, '0')}s`
 }
 
 export function formatMinutes(total: number | null | undefined): string {
